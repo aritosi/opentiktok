@@ -345,7 +345,6 @@ async function main() {
   const state = loadState()
   count(state, key || group)
   count(state, 'total')
-  saveState(state)
 
   if (activeScenario === 'non_json') {
     emitRaw('正在检查更新…\nThis is not json\n')
@@ -430,7 +429,11 @@ function handleAuth(state, sub, scenario) {
         state.auth.logged_in = true
         state.auth.session = null
         saveState(state)
-        return ok({ status: 'logged_in', account: state.profile, retry_after_seconds: 1 })
+        return ok({
+          status: process.env.FAKE_LOGIN_STATUS || 'logged_in',
+          account: state.profile,
+          retry_after_seconds: 1
+        })
       }
       saveState(state)
       return ok({ status: 'pending', retry_after_seconds: 2 })
@@ -449,7 +452,7 @@ function handleAuth(state, sub, scenario) {
 function handleUser(state, sub, scenario) {
   requireLogin(state)
   if (sub === 'profile') {
-    return ok(state.profile)
+    return ok(process.env.FAKE_WRAP === '1' ? { data: state.profile } : state.profile)
   }
   if (sub === 'follower-count') {
     return ok({ follower_count: state.profile.follower_count })
@@ -503,6 +506,9 @@ async function handleVideo(state, sub, scenario) {
     const page = items.slice(0, countValue)
     const hasMore = items.length > page.length
     const cursor = hasMore && page.length > 0 ? page[page.length - 1].create_time : null
+    if (process.env.FAKE_WRAP === '1') {
+      return ok({ data: { aweme_list: page.map((item) => ({ aweme_info: item })), has_more: hasMore, cursor } })
+    }
     return ok({ video_list: page, has_more: hasMore, cursor })
   }
   if (sub === 'get') {

@@ -17,8 +17,8 @@ import {
   Field,
   Input,
   PageHeader,
+  PageSkeleton,
   Skeleton,
-  Tabs,
   useToast
 } from '@/components/ui'
 import { Icons } from '@/components/icons'
@@ -85,10 +85,22 @@ export function HistoryPage() {
     }
   }
 
+  if (dashboard.isLoading) return <PageSkeleton />
+
+  if (dashboard.isError) {
+    return (
+      <Alert tone='danger' title='无法读取账号状态'>
+        <Button size='sm' variant='secondary' className='mt-2' onClick={() => void dashboard.refetch()}>
+          重试
+        </Button>
+      </Alert>
+    )
+  }
+
   if (!loggedIn) {
     return (
       <div>
-        <PageHeader title='观看与互动历史' description='只读复盘，默认最小化展示。' />
+        <PageHeader title='历史' description='只读复盘，默认最小化展示。' />
         <Card>
           <EmptyState
             icon={Icons.lock}
@@ -110,8 +122,7 @@ export function HistoryPage() {
   return (
     <div className='space-y-5'>
       <PageHeader
-        title='观看与互动历史'
-        description='四类历史分别处理游标与时间单位。个人数据导出需要二次确认。'
+        title='历史'
         actions={
           <Button variant='secondary' onClick={() => setExportOpen(true)} disabled={items.length === 0}>
             <Icons.download className='size-3.5' /> 导出
@@ -150,11 +161,11 @@ export function HistoryPage() {
               </Alert>
             </div>
           ) : items.length === 0 ? (
-            <EmptyState title='暂无记录' description='空列表是有效结果，不代表未登录。' />
+            <EmptyState title='暂无记录' />
           ) : (
             <div className='divide-y divide-line'>
               {items.map((item) => (
-                <div key={`${item.kind}-${item.id}`} className='flex items-center gap-3 px-5 py-3'>
+                <div key={`${item.kind}-${item.id}`} className='wb-list-row flex items-center gap-3 px-5 py-3'>
                   {item.kind === 'search' ? (
                     <div className='flex size-10 shrink-0 items-center justify-center rounded-full bg-surface-2 text-faint'>
                       <Icons.search className='size-4' />
@@ -170,8 +181,13 @@ export function HistoryPage() {
                     <p className='truncate text-[12.5px] text-text'>{item.title}</p>
                     <p className='mt-0.5 text-[11px] text-faint'>
                       {item.authorName ? `${item.authorName} · ` : ''}
-                      {item.rawTime !== null && item.rawTime !== undefined ? `原值 ${item.rawTime}` : '—'}
-                      {item.occurredAt ? ` · ${formatDate(item.occurredAt)}` : ''}
+                      {item.kind === 'comment'
+                        ? item.rawTime
+                          ? `原值 ${item.rawTime}`
+                          : '时间缺失'
+                        : item.occurredAt
+                          ? formatDate(item.occurredAt)
+                          : '时间缺失'}
                     </p>
                   </div>
                   {item.videoId ? <CopyButton value={item.videoId} label='复制作品 ID' /> : null}
@@ -192,19 +208,27 @@ export function HistoryPage() {
           <Card>
             <CardHeader title='类型' />
             <div className='p-4'>
-              <Tabs
-                value={kind}
-                onValueChange={(value) => {
-                  setKind(value as HistoryKind)
-                  setStartTime('')
-                  setEndTime('')
-                  void queryClient.invalidateQueries({ queryKey: ['history'] })
-                }}
-                items={ITEMS}
-                className='block'
-              >
-                <div className='sr-only'>选择历史类型</div>
-              </Tabs>
+              <div className='grid grid-cols-2 gap-1.5'>
+                {ITEMS.map((item) => (
+                  <button
+                    key={item.value}
+                    type='button'
+                    onClick={() => {
+                      setKind(item.value as HistoryKind)
+                      setStartTime('')
+                      setEndTime('')
+                      void queryClient.invalidateQueries({ queryKey: ['history'] })
+                    }}
+                    className={
+                      kind === item.value
+                        ? 'h-8 rounded-[7px] bg-accent-soft text-[12px] font-medium text-accent-text'
+                        : 'h-8 rounded-[7px] bg-surface-2 text-[12px] text-muted hover:text-text'
+                    }
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
               <div className='mt-4 space-y-3'>
                 <Field label='起始时间' hint='原值，不换算'>
                   <Input
@@ -229,14 +253,6 @@ export function HistoryPage() {
                   应用时间范围
                 </Button>
               </div>
-            </div>
-          </Card>
-          <Card>
-            <CardHeader title='隐私' />
-            <div className='space-y-2 p-4 text-[11.5px] leading-5 text-muted'>
-              <p>· 默认只展示标题、时间与作品 ID。</p>
-              <p>· 导出文件名标注「个人数据」，并需要确认。</p>
-              <p>· 应用不上传任何历史数据。</p>
             </div>
           </Card>
         </div>

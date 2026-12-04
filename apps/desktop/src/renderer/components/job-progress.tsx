@@ -110,15 +110,15 @@ export function JobProgress({ jobId, compact = false }: { jobId: string; compact
                 try {
                   await call(api.jobs.reconcile({ jobId }))
                   await queryClient.invalidateQueries()
-                  toast({ title: '对账完成', tone: 'success' })
+                  toast({ title: '核对完成', tone: 'success' })
                 } catch (error) {
-                  toast({ title: '对账失败', description: error instanceof Error ? error.message : String(error), tone: 'error' })
+                  toast({ title: '核对失败', description: error instanceof Error ? error.message : String(error), tone: 'error' })
                 } finally {
                   setBusy(false)
                 }
               }}
             >
-              只读对账
+              核对结果
             </Button>
           }
         >

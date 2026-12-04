@@ -6,6 +6,10 @@ export interface AppPaths {
   logs: string
   workspaces: string
   exports: string
+  cli: string
+  cliVersions: string
+  cliConfig: string
+  cliAuth: string
 }
 
 export function createPaths(userData: string): AppPaths {
@@ -13,7 +17,11 @@ export function createPaths(userData: string): AppPaths {
     userData,
     logs: join(userData, 'logs'),
     workspaces: join(userData, 'workspaces'),
-    exports: join(userData, 'exports')
+    exports: join(userData, 'exports'),
+    cli: join(userData, 'cli'),
+    cliVersions: join(userData, 'cli', 'versions'),
+    cliConfig: join(userData, 'cli', 'config'),
+    cliAuth: join(userData, 'cli', 'auth')
   }
 }
 

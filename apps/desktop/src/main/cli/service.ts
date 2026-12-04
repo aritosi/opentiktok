@@ -6,7 +6,7 @@ import type { Repos } from '../db/repositories'
 import type { Logger } from '../logging/logger'
 import { discoverCli } from './discover'
 import type { CliGateway } from './gateway'
-import { probeCli } from './probe'
+import { compareVersions, probeCli } from './probe'
 
 export interface CliServiceDeps {
   repos: Repos
@@ -14,6 +14,10 @@ export interface CliServiceDeps {
   logger: Logger
   workspaceId: () => string
   settingsPath: () => string | null
+  managedPath: () => string | null
+  managedVersion: () => string | null
+  managedState: () => { path: string; version: string } | null
+  onStatusChange?: (status: CliStatus) => void
   demoEnabled: () => boolean
   isPackaged: boolean
   appPath: string
@@ -25,18 +29,73 @@ export class CliService {
   private status: CliStatus
   private selectedPath: string | null = null
   private initPromise: Promise<CliStatus> | null = null
+  private readyPromise: Promise<CliStatus> | null = null
 
   constructor(private readonly deps: CliServiceDeps) {
     this.status = emptyStatus(deps.platform, deps.arch)
   }
 
   async initialize(): Promise<CliStatus> {
-    this.initPromise ??= this.reprobe()
-    return this.initPromise
+    if (this.initPromise) return this.initPromise
+    const provisional = this.provisionalStatus()
+    if (provisional) {
+      this.status = provisional
+      this.selectedPath = provisional.path
+      this.initPromise = Promise.resolve(provisional)
+      this.deps.onStatusChange?.(provisional)
+      this.readyPromise = this.reprobe()
+      void this.readyPromise.catch((error) => {
+        this.deps.logger.warn({ module: 'cli', action: 'background_probe' }, String(error))
+      })
+      return provisional
+    }
+    this.initPromise = Promise.resolve(this.status)
+    this.readyPromise = this.reprobe()
+    void this.readyPromise.catch((error) => {
+      this.deps.logger.warn({ module: 'cli', action: 'background_probe' }, String(error))
+    })
+    return this.status
+  }
+
+  private provisionalStatus(): CliStatus | null {
+    const managed = this.deps.managedState()
+    if (!managed) return null
+    const supported = compareVersions(managed.version, '1.0.1') >= 0
+    return {
+      found: true,
+      path: managed.path,
+      version: managed.version,
+      latestVersion: this.status.latestVersion,
+      source: 'managed',
+      platform: this.deps.platform,
+      arch: this.deps.arch,
+      demo: false,
+      writesEnabled: supported,
+      writeDisabledReason: supported ? null : 'outdated',
+      schemaVersion: null,
+      fingerprint: null,
+      missingCommands: [],
+      unadaptedCommands: [],
+      checkedAt: Date.now(),
+      probeState: 'pending',
+      error: null,
+      candidates: [{ path: managed.path, source: 'managed', version: managed.version }]
+    }
   }
 
   current(): CliStatus {
     return this.status
+  }
+
+  async ensureReady(): Promise<void> {
+    if (this.selectedPath) return
+    await this.initialize()
+    if (this.readyPromise) {
+      await this.readyPromise.catch(() => undefined)
+    }
+    if (!this.selectedPath) {
+      await this.reprobe().catch(() => undefined)
+    }
   }
 
   bin(): string {
@@ -56,34 +115,75 @@ export class CliService {
     return this.selectedPath
   }
 
-  async reprobe(pathOverride?: string): Promise<CliStatus> {
+  private async discover(pathOverride?: string) {
     const settingsPath = pathOverride ?? this.deps.settingsPath()
     const demoPath =
       this.deps.demoEnabled() && !this.deps.isPackaged
-        ? join(this.deps.appPath, 'scripts', 'fake-cli', process.platform === 'win32' ? 'douyin-open-cli.cmd' : 'douyin-open-cli')
+        ? join(
+            this.deps.appPath,
+            'scripts',
+            'fake-cli',
+            process.platform === 'win32' ? 'douyin-open-cli.cmd' : 'douyin-open-cli'
+          )
         : null
+    const managed = this.deps.managedState()
+    return discoverCli({
+      settingsPath,
+      managedPath: managed?.path ?? null,
+      managedVersion: managed?.version ?? null,
+      demoPath
+    })
+  }
 
-    const discovery = await discoverCli({ settingsPath, demoPath })
+  private applyDiscovery(discovery: Awaited<ReturnType<CliService['discover']>>): void {
     const selected = discovery.selected
     if (!selected) {
       this.selectedPath = null
       this.status = {
         ...emptyStatus(this.deps.platform, this.deps.arch),
+        probeState: 'ready',
         candidates: discovery.candidates,
         checkedAt: Date.now(),
         demo: false
       }
-      return this.status
+      this.deps.onStatusChange?.(this.status)
+      return
     }
-
+    const version = selected.version
+    const supported = version ? compareVersions(version, '1.0.1') >= 0 : false
     this.selectedPath = selected.path
+    this.status = {
+      found: true,
+      path: selected.path,
+      version,
+      latestVersion: this.status.latestVersion,
+      source: selected.source,
+      platform: this.deps.platform,
+      arch: this.deps.arch,
+      demo: selected.source === 'demo',
+      writesEnabled: supported,
+      writeDisabledReason: supported ? null : version ? 'outdated' : 'schema_unknown',
+      schemaVersion: null,
+      fingerprint: null,
+      missingCommands: [],
+      unadaptedCommands: [],
+      checkedAt: Date.now(),
+      probeState: 'pending',
+      error: null,
+      candidates: discovery.candidates
+    }
+    this.deps.onStatusChange?.(this.status)
+  }
+
+  private async probeSelected(discovery: Awaited<ReturnType<CliService['discover']>>): Promise<void> {
+    const selected = discovery.selected
+    if (!selected) return
     const probe = await probeCli(this.deps.gateway, selected.path, {
       authDir: null,
       knownVersion: selected.version
     })
     const version = probe.version ?? selected.version
     const demo = selected.source === 'demo'
-
     this.status = {
       found: true,
       path: selected.path,
@@ -100,6 +200,7 @@ export class CliService {
       missingCommands: probe.missingGroups,
       unadaptedCommands: probe.unadaptedGroups,
       checkedAt: Date.now(),
+      probeState: probe.error ? 'error' : 'ready',
       error: probe.error,
       candidates: discovery.candidates
     }
@@ -119,6 +220,7 @@ export class CliService {
       }
     }
 
+    this.deps.onStatusChange?.(this.status)
     this.deps.logger.info(
       {
         module: 'cli',
@@ -127,7 +229,12 @@ export class CliService {
       },
       `CLI ${version ?? 'unknown'} · ${demo ? 'demo' : selected.source} · writes=${probe.writesEnabled}`
     )
+  }
 
+  async reprobe(pathOverride?: string): Promise<CliStatus> {
+    const discovery = await this.discover(pathOverride)
+    this.applyDiscovery(discovery)
+    if (discovery.selected) await this.probeSelected(discovery)
     return this.status
   }
 
@@ -152,7 +259,8 @@ function emptyStatus(platform: string, arch: string): CliStatus {
     fingerprint: null,
     missingCommands: [],
     unadaptedCommands: [],
-    checkedAt: Date.now(),
+    checkedAt: 0,
+    probeState: 'pending',
     error: null,
     candidates: [] as CliCandidate[]
   }

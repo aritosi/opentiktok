@@ -6,10 +6,11 @@ import { api, call, qk } from '@/lib/wb'
 import { useBootstrap } from '@/app/hooks'
 import { useUi } from '@/app/store'
 import { t } from '@/i18n/zh-CN'
-import { AvatarBubble, Badge, Button, IconButton, Spinner } from '@/components/ui'
+import { AvatarBubble, Badge, Button, IconButton, PageSkeleton, Spinner } from '@/components/ui'
 import { Icons } from '@/components/icons'
 import { AccountDialog, WorkspaceDialog } from '@/components/account-dialog'
 import { LoginDialog } from '@/components/login-dialog'
+import { CommandPalette } from '@/components/command-palette'
 import { cn } from '@/lib/utils'
 
 const NAV: {
@@ -48,19 +49,6 @@ const NAV: {
   }
 ]
 
-const TITLES: Record<string, string> = {
-  '/': t.nav.overview,
-  '/setup': '初始化',
-  '/publish': t.nav.publish,
-  '/contents': t.nav.contents,
-  '/comments': t.nav.comments,
-  '/discover': t.nav.discover,
-  '/history': t.nav.history,
-  '/avatar': t.nav.avatar,
-  '/avatar/code': t.nav.agent,
-  '/jobs': t.nav.jobs,
-  '/settings': t.nav.settings
-}
 
 function useJobsPulse() {
   return useQuery({
@@ -80,6 +68,7 @@ export function Shell() {
   const setAccountOpen = useUi((state) => state.setAccountDialogOpen)
   const setLoginOpen = useUi((state) => state.setLoginDialogOpen)
   const [workspaceOpen, setWorkspaceOpen] = React.useState(false)
+  const [commandOpen, setCommandOpen] = React.useState(false)
   const mainRef = React.useRef<HTMLElement | null>(null)
   const [hydrated, setHydrated] = React.useState(false)
 
@@ -93,6 +82,17 @@ export function Shell() {
   React.useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 })
   }, [location.pathname])
+
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandOpen((value) => !value)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const jobs = useJobsPulse()
   const pulse = React.useMemo(() => {
@@ -139,13 +139,17 @@ export function Shell() {
   const account = data.accounts.find((item) => item.id === data.activeAccountId) ?? null
   const cli = data.cli
   const path = location.pathname
-  const needsSetup = !cli.found && path !== '/setup' && path !== '/settings'
+  const checkingConnection = cli.probeState === 'pending'
+  const needsSetup =
+    ((!checkingConnection && !cli.found) || data.accounts.length === 0) &&
+    path !== '/setup' &&
+    path !== '/settings'
 
   if (needsSetup) {
     return <Navigate to='/setup' replace />
   }
 
-  const activeTitle = TITLES[path] ?? (path.startsWith('/avatar/code') ? TITLES['/avatar/code'] : t.appName)
+  const connected = Boolean(account?.loggedIn) && cli.found
 
   return (
     <div className='flex h-full min-h-0 bg-bg'>
@@ -248,20 +252,21 @@ export function Shell() {
             <button
               type='button'
               onClick={() => navigate('/setup')}
-              className='flex w-full items-center gap-2 rounded-[7px] px-1.5 py-1.5 text-left hover:bg-surface-2'
+              className='flex w-full items-center gap-2 rounded-[7px] px-1.5 py-1.5 text-left transition-colors hover:bg-surface-2'
+              title='连接与诊断'
             >
               <span
                 className={cn(
                   'size-1.5 shrink-0 rounded-full',
-                  !cli.found ? 'bg-danger' : cli.writesEnabled ? 'bg-success' : 'bg-warn'
+                  connected ? 'bg-success' : cli.found ? 'bg-warn' : 'bg-danger'
                 )}
               />
               <span className='min-w-0 flex-1'>
                 <span className='block truncate text-[11.5px] text-text'>
-                  {cli.found ? `CLI ${cli.version ?? '版本未知'}` : '未检测到 CLI'}
+                  {connected ? '抖音已连接' : cli.found ? '等待连接' : '需要准备连接'}
                 </span>
                 <span className='block truncate text-[10px] text-faint'>
-                  {cli.demo ? '演示模式' : cli.writesEnabled ? '可读可写' : '只读 / 写受限'}
+                  {cli.demo ? '演示模式' : connected ? '授权正常' : '点击完成连接'}
                 </span>
               </span>
               <Icons.chevronRight className='size-3 text-faint' />
@@ -271,39 +276,48 @@ export function Shell() {
       </aside>
 
       <div className='flex min-w-0 flex-1 flex-col'>
-        <header className='drag flex h-[52px] shrink-0 items-center gap-3 border-b border-line bg-[var(--wb-titlebar)] px-5 backdrop-blur-xl'>
-          <div className='no-drag flex min-w-0 items-center gap-2'>
-            <span className='text-[12px] font-medium text-text'>{activeTitle}</span>
-            {cli.demo ? <Badge tone='outline'>演示 CLI</Badge> : null}
-            {cli.found && !cli.writesEnabled ? <Badge tone='warn'>写操作受限</Badge> : null}
-          </div>
-          <div className='no-drag ml-auto flex items-center gap-2'>
+        <header className='drag flex h-[52px] shrink-0 items-center gap-3 border-b border-line bg-[var(--wb-titlebar)] px-4 backdrop-blur-xl'>
+          <div className='no-drag ml-auto flex items-center gap-1.5'>
+            <button
+              type='button'
+              onClick={() => setCommandOpen(true)}
+              className='flex h-7 items-center gap-2 rounded-[7px] border border-line bg-surface/70 px-2.5 text-[11.5px] text-faint transition-colors hover:border-line-strong hover:text-muted'
+              title='搜索或跳转（⌘K）'
+            >
+              <Icons.search className='size-3.5' />
+              <span className='hidden sm:inline'>搜索或跳转</span>
+              <kbd className='rounded-[4px] border border-line bg-surface-2 px-1 font-mono text-[9.5px] text-faint'>⌘K</kbd>
+            </button>
             {pulse.total > 0 ? (
               <button
                 type='button'
                 onClick={() => navigate('/jobs')}
-                className='flex h-7 items-center gap-1.5 rounded-[7px] border border-line bg-surface px-2 text-[11px] text-muted hover:border-line-strong'
+                className='flex h-7 items-center gap-1.5 rounded-[7px] border border-line bg-surface px-2 text-[11px] text-muted transition-colors hover:border-line-strong'
+                title='打开任务中心'
               >
-                {pulse.running > 0 ? <Icons.spinner className='size-3 wb-spin text-accent-text' /> : <Icons.warning className='size-3 text-warn' />}
-                <span>
-                  {pulse.running > 0 ? `${pulse.running} 个执行中` : `${pulse.total} 个待处理`}
-                </span>
+                {pulse.running > 0 ? (
+                  <Icons.spinner className='size-3 wb-spin text-accent-text' />
+                ) : (
+                  <Icons.warning className='size-3 text-warn' />
+                )}
+                <span>{pulse.running > 0 ? `${pulse.running} 进行中` : `${pulse.total} 待处理`}</span>
               </button>
             ) : null}
+            {cli.found && cli.probeState !== 'pending' && !cli.writesEnabled ? <Badge tone='warn'>功能受限</Badge> : null}
             <button
               type='button'
               onClick={() => setAccountOpen(true)}
-              className='flex h-8 items-center gap-2 rounded-[8px] px-1.5 hover:bg-surface-2'
+              className='flex h-8 items-center gap-2 rounded-[8px] px-1.5 transition-colors hover:bg-surface-2'
             >
               <AvatarBubble name={account?.nickname ?? account?.label} size={24} />
               <span className='max-w-[140px] truncate text-[12px] text-text'>
-                {account?.nickname ?? account?.label ?? '未登录账号'}
+                {account?.nickname ?? account?.label ?? '未连接'}
               </span>
               <Icons.chevronDown className='size-3 text-faint' />
             </button>
             {!account?.loggedIn ? (
               <Button size='sm' variant='primary' onClick={() => setLoginOpen(true)}>
-                登录
+                连接
               </Button>
             ) : null}
           </div>
@@ -311,7 +325,9 @@ export function Shell() {
 
         <main ref={mainRef} className='min-h-0 flex-1 overflow-y-auto'>
           <div key={path} className='wb-page-enter mx-auto w-full max-w-[1120px] px-8 pb-20 pt-6'>
-            <Outlet />
+            <React.Suspense fallback={<PageSkeleton />}>
+              <Outlet />
+            </React.Suspense>
           </div>
         </main>
       </div>
@@ -319,6 +335,7 @@ export function Shell() {
       <AccountDialog />
       <WorkspaceDialog open={workspaceOpen} onOpenChange={setWorkspaceOpen} />
       <LoginDialog />
+      <CommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
     </div>
   )
 }

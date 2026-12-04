@@ -10,6 +10,11 @@ export function redactText(input: string): string {
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[REDACTED]')
     .replace(/(access_token|refresh_token|authorization|password|secret)=([^&\s"']+)/gi, '$1=[REDACTED]')
     .replace(/(["']?(?:access_token|refresh_token|authorization|cookie|secret|password)["']?\s*[:=]\s*["'])([^"']{4,})(["'])/gi, '$1[REDACTED]$3')
+  out = out
+    .split('\n')
+    .filter((line) => !/[█▀▄■]/.test(line) && !line.trimStart().startsWith('QR image:'))
+    .join('\n')
+  out = out.replace(/(user_code=)[A-Za-z0-9_-]+/gi, '$1[REDACTED]')
   out = out.split(homedir()).join('~')
   if (out.length > MAX_STRING) out = `${out.slice(0, 64)}…${out.slice(-16)}`
   return out

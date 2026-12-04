@@ -19,14 +19,35 @@ import type { AppPaths } from '../paths'
 import { workspaceAuthDir, isInside } from '../paths'
 import type { CliGateway } from '../cli/gateway'
 import type { CliService } from '../cli/service'
-import { asRecord, asText, asLongId, asNumber, asUnixMs } from '../cli/mappers'
+import { asBool, asRecord, asText, asLongId, asNumber, asUnixMs, pickDeep } from '../cli/mappers'
 
 interface PendingSession {
   id: string
   accountId: string
   createdAt: number
   expiresAt: number
+  retryAfterMs: number
   busy: boolean
+}
+
+function isLoginSuccess(data: unknown): boolean {
+  const status = asText(pickDeep(data, ['status']))
+  return (
+    asBool(pickDeep(data, ['logged_in', 'loggedIn'])) ||
+    status === 'logged_in' ||
+    status === 'success' ||
+    status === 'authorized' ||
+    status === 'completed'
+  )
+}
+
+function parseExpiry(value: unknown): number | null {
+  if (typeof value === 'number') return asUnixMs(value)
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
 }
 
 export class AuthService {
@@ -58,8 +79,11 @@ export class AuthService {
       label: '当前账号',
       authDir: null
     })
+    const dir = join(this.deps.paths.cliAuth, 'shared')
+    mkdirSync(dir, { recursive: true })
+    this.deps.repos.accounts.setAuthDir(created.id, dir)
     this.deps.setActiveAccountId(created.id)
-    return created
+    return this.deps.repos.accounts.get(created.id)!
   }
 
   createAccount(input: { label: string; mode: 'shared' | 'isolated' }) {
@@ -69,11 +93,12 @@ export class AuthService {
       label: input.label,
       authDir: null
     })
-    if (input.mode === 'isolated') {
-      const dir = join(workspaceAuthDir(this.deps.paths, workspaceId), created.id)
-      mkdirSync(dir, { recursive: true })
-      this.deps.repos.accounts.setAuthDir(created.id, dir)
-    }
+    const dir =
+      input.mode === 'isolated'
+        ? join(this.deps.paths.cliAuth, created.id)
+        : join(this.deps.paths.cliAuth, 'shared')
+    mkdirSync(dir, { recursive: true })
+    this.deps.repos.accounts.setAuthDir(created.id, dir)
     if (!this.deps.activeAccountId()) this.deps.setActiveAccountId(created.id)
     return this.deps.repos.accounts.get(created.id)!
   }
@@ -114,6 +139,7 @@ export class AuthService {
   }
 
   async status(accountId?: string): Promise<AuthStatus> {
+    await this.deps.cli.ensureReady()
     const account = this.ensureAccount(accountId)
     const bin = this.deps.cli.bin()
     const run = await this.deps.gateway.run(buildAuthStatus(), {
@@ -126,23 +152,24 @@ export class AuthService {
 
   private applyStatus(accountId: string, data: unknown, meta: unknown): AuthStatus {
     const record = asRecord(data)
-    const loggedIn = Boolean(record.logged_in ?? record.loggedIn ?? false)
-    const missingRaw = record.missing_scopes ?? record.missingScopes
+    const loggedIn = asBool(pickDeep(record, ['logged_in', 'loggedIn']))
+    const statusOpenId = asLongId(pickDeep(record, ['open_id', 'openId']))
+    const missingRaw = pickDeep(record, ['missing_scopes', 'missingScopes'])
     const missingScopes = Array.isArray(missingRaw) ? missingRaw.map(String) : []
     const status: AuthStatus = {
       loggedIn,
-      credentialStatus: asText(record.credential_status ?? record.credentialStatus),
-      expiresAt: asUnixMs(record.expires_at ?? record.expiresAt),
-      tokenExpired: Boolean(record.token_expired ?? false),
-      scopeInsufficient: Boolean(record.scope_insufficient ?? false),
+      credentialStatus: asText(pickDeep(record, ['credential_status', 'credentialStatus'])),
+      expiresAt: parseExpiry(pickDeep(record, ['expires_at', 'expiresAt'])),
+      tokenExpired: asBool(pickDeep(record, ['token_expired', 'tokenExpired'])),
+      scopeInsufficient: asBool(pickDeep(record, ['scope_insufficient', 'scopeInsufficient'])),
       missingScopes,
-      reauthorizationRequired: Boolean(record.reauthorization_required ?? false),
-      message: asText(record.message)
+      reauthorizationRequired: asBool(pickDeep(record, ['reauthorization_required', 'reauthorizationRequired'])),
+      message: asText(pickDeep(record, ['message']))
     }
     this.deps.repos.accounts.updateStatus({
       id: accountId,
       nickname: this.deps.repos.accounts.get(accountId)?.nickname ?? null,
-      openId: null,
+      openId: statusOpenId,
       avatarUrl: null,
       missingScopes,
       reauthorizationRequired: status.reauthorizationRequired,
@@ -152,6 +179,7 @@ export class AuthService {
   }
 
   async begin(accountId?: string): Promise<LoginSession> {
+    await this.deps.cli.ensureReady()
     const account = this.ensureAccount(accountId)
     const bin = this.deps.cli.bin()
     const run = await this.deps.gateway.run(buildAuthLoginBegin(), {
@@ -159,27 +187,29 @@ export class AuthService {
       accountId: account.id,
       authDir: account.authDir
     })
-    const data = asRecord(run.envelope.data)
-    const status = asText(data.status)
-    if (status === 'logged_in') {
-      await this.refreshProfile(account.id)
+    const data = run.envelope.data
+    if (isLoginSuccess(data)) {
+      await Promise.allSettled([this.status(account.id), this.refreshProfile(account.id, true)])
       return {
         sessionId: '',
         status: 'logged_in',
         qrImageDataUrl: null,
         message: null,
         expiresAt: Date.now(),
+        retryAfterMs: 0,
         account: this.deps.repos.accounts.get(account.id)
       }
     }
-    const qrPath = asText(data.qr_image_path)
+    const qrPath = asText(pickDeep(data, ['qr_image_path', 'qrImagePath']))
     const sessionId = randomUUID()
-    const expiresAt = Date.now() + 3 * 60 * 1000
+    const expiresAt = parseExpiry(pickDeep(data, ['expires_at', 'expiresAt'])) ?? Date.now() + 3 * 60 * 1000
+    const retryAfterMs = Math.max(1000, (asNumber(pickDeep(data, ['retry_after_seconds', 'retryAfterSeconds'])) ?? 2) * 1000)
     this.sessions.set(sessionId, {
       id: sessionId,
       accountId: account.id,
       createdAt: Date.now(),
       expiresAt,
+      retryAfterMs,
       busy: false
     })
     let qrImageDataUrl: string | null = null
@@ -197,13 +227,15 @@ export class AuthService {
       sessionId,
       status: 'pending',
       qrImageDataUrl,
-      message: asText(data.hint ?? data.message),
+      message: asText(pickDeep(data, ['hint', 'message'])),
       expiresAt,
+      retryAfterMs,
       account: null
     }
   }
 
   async complete(sessionId: string): Promise<LoginSession> {
+    await this.deps.cli.ensureReady()
     const session = this.sessions.get(sessionId)
     if (!session) throw new AppError('PRECONDITION_FAILED', '登录会话已结束，请重新发起登录')
     if (session.expiresAt < Date.now()) {
@@ -220,17 +252,17 @@ export class AuthService {
         accountId: account.id,
         authDir: account.authDir
       })
-      const data = asRecord(run.envelope.data)
-      const status = asText(data.status)
-      if (status === 'logged_in') {
+      const data = run.envelope.data
+      if (isLoginSuccess(data)) {
         this.sessions.delete(sessionId)
-        await this.refreshProfile(account.id)
+        await Promise.allSettled([this.status(account.id), this.refreshProfile(account.id, true)])
         return {
           sessionId,
           status: 'logged_in',
           qrImageDataUrl: null,
           message: null,
           expiresAt: session.expiresAt,
+          retryAfterMs: 0,
           account: this.deps.repos.accounts.get(account.id)
         }
       }
@@ -238,8 +270,9 @@ export class AuthService {
         sessionId,
         status: 'pending',
         qrImageDataUrl: null,
-        message: asText(data.message) ?? '尚未确认扫码，请完成后再试',
+        message: asText(pickDeep(data, ['message'])) ?? '尚未确认扫码，请完成后再试',
         expiresAt: session.expiresAt,
+        retryAfterMs: Math.max(1000, (asNumber(pickDeep(data, ['retry_after_seconds', 'retryAfterSeconds'])) ?? session.retryAfterMs / 1000) * 1000),
         account: null
       }
     } finally {
@@ -252,6 +285,7 @@ export class AuthService {
   }
 
   async logout(accountId?: string): Promise<{ jobId: string; verified: boolean }> {
+    await this.deps.cli.ensureReady()
     const account = this.ensureAccount(accountId)
     const jobId = this.deps.repos.jobs.create({
       workspaceId: this.deps.workspaceId(),
@@ -341,6 +375,7 @@ export class AuthService {
   }
 
   async refreshProfile(accountId?: string, force = false): Promise<UserProfile> {
+    await this.deps.cli.ensureReady()
     const account = this.ensureAccount(accountId)
     const cached = this.profileCache.get(account.id)
     if (!force && cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.profile
@@ -349,16 +384,16 @@ export class AuthService {
       accountId: account.id,
       authDir: account.authDir
     })
-    const data = asRecord(run.envelope.data)
-    const openId = asLongId(data.open_id ?? data.openId)
+    const data = run.envelope.data
+    const openId = asLongId(pickDeep(data, ['open_id', 'openId']))
     const profile: UserProfile = {
-      nickname: asText(data.nickname ?? data.name),
-      avatarUrl: asText(data.avatar_url ?? data.avatar),
+      nickname: asText(pickDeep(data, ['nickname', 'name'])),
+      avatarUrl: asText(pickDeep(data, ['avatar_url', 'avatar'])),
       openId,
       openIdMasked: openId ? `…${openId.slice(-6)}` : null,
-      uniqueId: asText(data.unique_id ?? data.uniqueId),
-      signature: asText(data.signature ?? data.desc),
-      followerCount: asNumber(data.follower_count ?? data.followerCount)
+      uniqueId: asText(pickDeep(data, ['unique_id', 'uniqueId'])),
+      signature: asText(pickDeep(data, ['signature', 'desc'])),
+      followerCount: asNumber(pickDeep(data, ['follower_count', 'followerCount']))
     }
     this.profileCache.set(account.id, { at: Date.now(), profile })
     if (profile.nickname) {

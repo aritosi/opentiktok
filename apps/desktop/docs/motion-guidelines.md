@@ -7,8 +7,9 @@
 | 点击反馈 | 120ms | `--motion-click` | 按钮底色/边框、按压位移 0.5px |
 | 淡入淡出 | 160ms | `--motion-fade` | Toast、遮罩 |
 | 局部状态 | 200ms | `--motion-state` | Switch、侧栏宽度、Tab |
-| 弹层 | 260ms | `--motion-overlay` | 对话框进入 |
+| 弹层 | 260ms | `--motion-overlay` | 对话框/检查器进入 |
 | 页面导航 | 280ms | `--motion-nav` | 页面淡入 + 6px 上移 |
+| 主题切换 | 200ms | `--motion-fade` | View Transitions 交叉淡入 |
 
 曲线：
 
@@ -23,6 +24,9 @@
 4. 加载指示器允许无限旋转/脉冲；不使用装饰性循环动画。
 5. `prefers-reduced-motion: reduce` 下所有进入动画降到 1ms，并移除位移/缩放。
 6. Electron 下不为整个 `body` 添加 `transition: all`；侧栏宽度过渡是唯一布局动画，用于保持折叠连续性。
+7. 检查器从右滑入 260ms，关闭反向；命令面板从顶部 4px + 淡入；两者都可被 Esc 立即中断。
+8. 分段控件使用 transform 移动 thumb，不改变布局；主题切换使用 `document.startViewTransition`，减弱动效时直接切换。
+9. 列表使用 `content-visibility: auto` 控制离屏绘制，不引入逐项动画。
 
 验收：
 

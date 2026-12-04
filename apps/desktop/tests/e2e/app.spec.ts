@@ -14,10 +14,19 @@ interface Running {
 async function launch(extraEnv: Record<string, string> = {}): Promise<Running> {
   const userData = mkdtempSync(join(tmpdir(), 'wb-e2e-user-'))
   const fakeState = mkdtempSync(join(tmpdir(), 'wb-e2e-fake-'))
+  const env: Record<string, string | undefined> = { ...process.env }
+  delete env.DOUYIN_OPEN_CLI_AUTH_DIR
+  delete env.DOUYIN_OPEN_CLI_CONFIG_DIR
   const app = await electron.launch({
     args: ['.'],
     cwd: resolve('.'),
-    env: { ...process.env, WB_USER_DATA: userData, FAKE_STATE_DIR: fakeState, ...extraEnv }
+    env: {
+      ...env,
+      WB_USER_DATA: userData,
+      FAKE_STATE_DIR: fakeState,
+      DOUYIN_OPEN_CLI_BIN: resolve('scripts/fake-cli/douyin-open-cli'),
+      ...extraEnv
+    }
   })
   const page = await app.firstWindow()
   const errors: string[] = []
@@ -30,9 +39,24 @@ async function launch(extraEnv: Record<string, string> = {}): Promise<Running> {
 }
 
 async function login(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '登录', exact: true }).click()
+  const connect = page.getByRole('button', { name: /扫码连接抖音|进入演示账号|^连接$/ })
+  await expect(connect.first()).toBeVisible({ timeout: 25_000 })
+  await connect.first().click()
   await page.getByRole('button', { name: '我已扫码' }).click()
-  await expect(page.getByText('林间工作室').first()).toBeVisible({ timeout: 20_000 })
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(async () => {
+          const result = await window.wb.app.bootstrap()
+          return result.ok ? result.data.accounts.length : 0
+        }),
+      { timeout: 25_000 }
+    )
+    .toBeGreaterThan(0)
+  const enter = page.getByRole('button', { name: '进入工作台' })
+  await expect(enter).toBeVisible({ timeout: 25_000 })
+  await enter.click()
+  await expect(page.getByRole('link', { name: '总览' })).toBeVisible({ timeout: 25_000 })
 }
 
 async function waitForJob(page: Page, jobId: string, expected: string, timeoutMs = 20_000): Promise<void> {
@@ -89,16 +113,15 @@ function makeZip(entries: { name: string; data: Buffer }[]): Buffer {
 test.describe.configure({ mode: 'serial' })
 
 test('首次启动、登录、只读页面与投稿/评论确认链路', async () => {
-  const running = await launch()
+  const running = await launch({ FAKE_LOGIN_STATUS: 'success', FAKE_WRAP: '1' })
   const { app, page, userData, fakeState, errors } = running
   try {
     await expect(page.getByText('抖音工作台').first()).toBeVisible({ timeout: 20_000 })
-    await page.goto(`${page.url().split('#')[0]}#/setup`)
-    await expect(page.getByText('初始化工作台')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole('heading', { name: '连接抖音' })).toBeVisible({ timeout: 20_000 })
     expect(await page.evaluate(() => typeof (globalThis as unknown as { process?: unknown }).process)).toBe('undefined')
 
     await login(page)
-    await page.getByRole('link', { name: '作品库' }).click()
+    await page.goto(`${page.url().split('#')[0]}#/contents`)
     await expect(page.getByText('三分钟讲清楚：短视频开头怎么写')).toBeVisible()
 
     const firstId = await page.evaluate(async () => {
@@ -260,7 +283,7 @@ test('首次启动、登录、只读页面与投稿/评论确认链路', async (
       await waitForJob(page, comment, 'succeeded')
     }
 
-    await page.getByRole('link', { name: '任务中心' }).click()
+    await page.goto(`${page.url().split('#')[0]}#/jobs`)
     await expect(page.getByText('端到端冒烟投稿')).toBeVisible()
     await page.screenshot({ path: 'test-results/jobs.png' })
     expect(errors).toEqual([])
@@ -350,7 +373,7 @@ test('创建分身必须通过协议门槛，再确认成功', async () => {
   try {
     await expect(page.getByText('抖音工作台').first()).toBeVisible({ timeout: 20_000 })
     await login(page)
-    await page.getByRole('link', { name: 'AI 分身' }).click()
+    await page.goto(`${page.url().split('#')[0]}#/avatar`)
     await expect(page.getByText('还没有分身')).toBeVisible({ timeout: 15_000 })
     await page.getByRole('button', { name: '创建分身' }).first().click()
     await page.getByRole('button', { name: '生成确认并创建' }).click()

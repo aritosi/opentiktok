@@ -3,13 +3,13 @@ export const t = {
   nav: {
     overview: '总览',
     publish: '发布',
-    contents: '作品库',
-    comments: '评论运营',
-    discover: '选题搜索',
-    history: '观看历史',
+    contents: '作品',
+    comments: '评论',
+    discover: '搜索',
+    history: '历史',
     avatar: 'AI 分身',
-    agent: '自建 Agent',
-    jobs: '任务中心',
+    agent: 'Agent',
+    jobs: '任务',
     settings: '设置',
     setup: '初始化'
   },
@@ -40,10 +40,11 @@ export const t = {
   },
   cliSource: {
     settings: '手动指定',
+    managed: '应用内安装',
     env: '环境变量',
     path: 'PATH',
     default: '默认安装位置',
-    demo: '演示 CLI'
+    demo: '演示模式'
   },
   scopeNames: {
     'video.create': '发布作品',
@@ -69,12 +70,12 @@ export const t = {
     'user.serach.history_words': '搜索历史'
   } as Record<string, string>,
   errors: {
-    CLI_NOT_FOUND: '未找到抖音 CLI',
-    CLI_VERSION_UNSUPPORTED: 'CLI 版本过低',
-    CLI_PROTOCOL_ERROR: 'CLI 输出无法解析',
-    CLI_SCHEMA_UNSUPPORTED: 'CLI 协议版本不兼容',
-    CLI_PROCESS_FAILED: 'CLI 进程异常退出',
-    CLI_TIMEOUT: 'CLI 执行超时',
+    CLI_NOT_FOUND: '未找到连接组件',
+    CLI_VERSION_UNSUPPORTED: '连接组件版本过低',
+    CLI_PROTOCOL_ERROR: '组件输出无法解析',
+    CLI_SCHEMA_UNSUPPORTED: '组件协议版本不兼容',
+    CLI_PROCESS_FAILED: '组件进程异常退出',
+    CLI_TIMEOUT: '组件执行超时',
     AUTH_REQUIRED: '登录已失效',
     AUTH_DEVICE_UNAVAILABLE: '当前设备无法完成抖音设备校验',
     WRITE_OUTCOME_UNKNOWN: '结果暂时无法确认',

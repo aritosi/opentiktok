@@ -7,6 +7,7 @@ import { createRepos, type Repos } from './db/repositories'
 import { Logger } from './logging/logger'
 import { CliGateway } from './cli/gateway'
 import { CliService } from './cli/service'
+import { CliInstaller } from './cli/installer'
 import { SettingsService } from './services/settings'
 import { AuthService } from './services/auth'
 import { MediaService } from './media/service'
@@ -19,6 +20,7 @@ import { AgentService } from './services/agent'
 import { DashboardService } from './services/dashboard'
 import { JobEngine } from './jobs/engine'
 import type { AppSettings } from '../shared/types'
+import { CLI_INSTALL_PROGRESS, CLI_STATUS_CHANGED } from '../shared/ipc'
 
 export interface AppContext {
   paths: AppPaths
@@ -27,6 +29,7 @@ export interface AppContext {
   logger: Logger
   gateway: CliGateway
   cli: CliService
+  installer: CliInstaller
   settings: SettingsService
   auth: AuthService
   media: MediaService
@@ -76,6 +79,7 @@ export function createContext(getWindow: () => BrowserWindow | null): AppContext
   const gateway = new CliGateway({
     logger,
     getRate: () => settings.get().requestRatePerSecond,
+    configDir: () => paths.cliConfig,
     onInvocation: (record) => {
       try {
         repos.invocations.append(record)
@@ -85,12 +89,31 @@ export function createContext(getWindow: () => BrowserWindow | null): AppContext
     }
   })
 
+  const installer = new CliInstaller({
+    paths,
+    logger,
+    platform: process.platform,
+    arch: process.arch,
+    onProgress: (progress) => {
+      getWindow()?.webContents.send(CLI_INSTALL_PROGRESS, progress)
+    }
+  })
+
   const cli = new CliService({
     repos,
     gateway,
     logger,
     workspaceId: workspaceIdFn,
     settingsPath: () => settings.get().cliPath,
+    managedPath: () => installer.managedPath(),
+    managedVersion: () => installer.managedState()?.version ?? null,
+    managedState: () => {
+      const state = installer.managedState()
+      return state ? { path: state.path, version: state.version } : null
+    },
+    onStatusChange: (status) => {
+      getWindow()?.webContents.send(CLI_STATUS_CHANGED, status)
+    },
     demoEnabled: () => settings.get().demoMode,
     isPackaged,
     appPath: app.getAppPath(),
@@ -156,6 +179,7 @@ export function createContext(getWindow: () => BrowserWindow | null): AppContext
     logger,
     gateway,
     cli,
+    installer,
     settings,
     auth,
     media,

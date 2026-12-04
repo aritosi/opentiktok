@@ -4,7 +4,7 @@ import type { AvatarState, HighCodeState, PlatformScene } from '../../shared/typ
 import type { Repos } from '../db/repositories'
 import type { CliGateway } from '../cli/gateway'
 import type { CliService } from '../cli/service'
-import { asNumber, asRecord, asText, listFrom, pick } from '../cli/mappers'
+import { asBool, asNumber, asRecord, asText, listFrom, pickDeep } from '../cli/mappers'
 import type { AuthService } from './auth'
 
 const SCENE_BY_BIZ: Record<string, PlatformScene> = {
@@ -30,6 +30,7 @@ export class AvatarService {
   ) {}
 
   async state(): Promise<AvatarState> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const options = { bin: this.deps.cli.bin(), accountId: account.id, authDir: account.authDir }
     const errors: AvatarState['errors'] = []
@@ -64,8 +65,8 @@ export class AvatarService {
     let hasProfile = false
     if (profileResult.status === 'fulfilled') {
       const data = profileResult.value.envelope.data
-      profile = asText(pick(data, ['OnlineProfile', 'online_profile'])) || null
-      hasProfile = Boolean(asText(pick(data, ['OnlineConfigKey', 'online_config_key'])))
+      profile = asText(pickDeep(data, ['OnlineProfile', 'online_profile'])) || null
+      hasProfile = Boolean(asText(pickDeep(data, ['OnlineConfigKey', 'online_config_key'])))
     } else {
       this.recordError(errors, '人设', profileResult.reason)
     }
@@ -73,12 +74,12 @@ export class AvatarService {
     let voice: AvatarState['voice'] = null
     if (voiceResult.status === 'fulfilled') {
       const data = voiceResult.value.envelope.data
-      const generateStatus = asNumber(pick(data, ['generate_status', 'generateStatus']))
-      const hasAvatarVoice = Boolean(pick(data, ['has_avatar_voice', 'hasAvatarVoice']) ?? false)
+      const generateStatus = asNumber(pickDeep(data, ['generate_status', 'generateStatus']))
+      const hasAvatarVoice = asBool(pickDeep(data, ['has_avatar_voice', 'hasAvatarVoice']))
       voice = {
         generateStatus,
         hasAvatarVoice,
-        resourcePath: asText(pick(data, ['resource_path', 'resourcePath'])),
+        resourcePath: asText(pickDeep(data, ['resource_path', 'resourcePath'])),
         generating: generateStatus === 1
       }
     } else {
@@ -111,6 +112,7 @@ export class AvatarService {
   }
 
   async voiceConfig(): Promise<{ recordText: string; previewText: string | null }> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const run = await this.deps.gateway.run(
       { args: ['avatar', 'voice', 'config'], redactedArgs: ['avatar', 'voice', 'config'], category: 'read', label: 'avatar voice config' },
@@ -118,21 +120,22 @@ export class AvatarService {
     )
     const data = run.envelope.data
     return {
-      recordText: asText(pick(data, ['record_text', 'recordText'])) ?? '请朗读一段自然、清晰的文字。',
-      previewText: asText(pick(data, ['preview_text', 'previewText']))
+      recordText: asText(pickDeep(data, ['record_text', 'recordText'])) ?? '请朗读一段自然、清晰的文字。',
+      previewText: asText(pickDeep(data, ['preview_text', 'previewText']))
     }
   }
 
   async queryVoice(tosObjectKey?: string): Promise<{ state: AvatarState['voice']; matched: boolean }> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const run = await this.deps.gateway.run(
       { args: ['avatar', 'voice', 'query'], redactedArgs: ['avatar', 'voice', 'query'], category: 'read', label: 'avatar voice query' },
       { bin: this.deps.cli.bin(), accountId: account.id, authDir: account.authDir }
     )
     const data = run.envelope.data
-    const generateStatus = asNumber(pick(data, ['generate_status', 'generateStatus']))
-    const hasAvatarVoice = Boolean(pick(data, ['has_avatar_voice', 'hasAvatarVoice']) ?? false)
-    const resourcePath = asText(pick(data, ['resource_path', 'resourcePath']))
+    const generateStatus = asNumber(pickDeep(data, ['generate_status', 'generateStatus']))
+    const hasAvatarVoice = asBool(pickDeep(data, ['has_avatar_voice', 'hasAvatarVoice']))
+    const resourcePath = asText(pickDeep(data, ['resource_path', 'resourcePath']))
     const state = {
       generateStatus,
       hasAvatarVoice,
@@ -146,6 +149,7 @@ export class AvatarService {
   }
 
   async previewVoice(input: string): Promise<{ audioUrl: string | null; message: string | null }> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const run = await this.deps.gateway.run(
       { args: ['avatar', 'voice', 'preview', '--input', input], redactedArgs: ['avatar', 'voice', 'preview', '--input', '<text>'], category: 'read', label: 'avatar voice preview' },
@@ -153,8 +157,8 @@ export class AvatarService {
     )
     const data = run.envelope.data
     return {
-      audioUrl: asText(pick(data, ['audio_url', 'audioUrl'])),
-      message: asText(pick(data, ['message', 'preview_text']))
+      audioUrl: asText(pickDeep(data, ['audio_url', 'audioUrl'])),
+      message: asText(pickDeep(data, ['message', 'preview_text']))
     }
   }
 
@@ -173,18 +177,18 @@ export function mapHighCode(data: unknown): HighCodeState {
   const record = asRecord(data)
   return {
     exists: Boolean(
-      pick(record, ['CodeArtifactURL', 'code_artifact_url']) ||
-        pick(record, ['Version', 'version']) ||
-        pick(record, ['ReleaseID', 'release_id'])
+      pickDeep(record, ['CodeArtifactURL', 'code_artifact_url']) ||
+        pickDeep(record, ['Version', 'version']) ||
+        pickDeep(record, ['ReleaseID', 'release_id'])
     ),
-    templateUrl: asText(pick(record, ['TemplateCodeURL', 'template_code_url'])),
+    templateUrl: asText(pickDeep(record, ['TemplateCodeURL', 'template_code_url'])),
     templateUrlExpiresAt: null,
-    artifactUrl: asText(pick(record, ['CodeArtifactURL', 'code_artifact_url'])),
-    artifactSha256: asText(pick(record, ['CodeArtifactSHA256', 'code_artifact_sha256'])),
-    version: asText(pick(record, ['Version', 'version'])),
-    releaseId: asText(pick(record, ['ReleaseID', 'release_id'])),
-    deployStatus: asText(pick(record, ['Status', 'status'])),
-    deployMessage: asText(pick(record, ['Message', 'message']))
+    artifactUrl: asText(pickDeep(record, ['CodeArtifactURL', 'code_artifact_url'])),
+    artifactSha256: asText(pickDeep(record, ['CodeArtifactSHA256', 'code_artifact_sha256'])),
+    version: asText(pickDeep(record, ['Version', 'version'])),
+    releaseId: asText(pickDeep(record, ['ReleaseID', 'release_id'])),
+    deployStatus: asText(pickDeep(record, ['Status', 'status'])),
+    deployMessage: asText(pickDeep(record, ['Message', 'message']))
   }
 }
 

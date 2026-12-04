@@ -34,6 +34,7 @@ export class AgentService {
   ) {}
 
   async info(): Promise<HighCodeState> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const run = await this.deps.gateway.run(buildHighCodeGet(), {
       bin: this.deps.cli.bin(),

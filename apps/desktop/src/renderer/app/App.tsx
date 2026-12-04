@@ -1,24 +1,40 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { Route, Routes } from 'react-router-dom'
 
 import { Shell } from './shell'
-import { SetupPage } from '@/pages/setup'
-import { OverviewPage } from '@/pages/overview'
-import { PublishPage } from '@/pages/publish'
-import { ContentsPage } from '@/pages/contents'
-import { CommentsPage } from '@/pages/comments'
-import { DiscoverPage } from '@/pages/discover'
-import { HistoryPage } from '@/pages/history'
-import { AvatarPage } from '@/pages/avatar'
-import { AgentPage } from '@/pages/agent'
-import { JobsPage } from '@/pages/jobs'
-import { SettingsPage } from '@/pages/settings'
+import { PageSkeleton, Spinner } from '@/components/ui'
+
+const SetupPage = lazy(() => import('@/pages/setup').then((module) => ({ default: module.SetupPage })))
+const OverviewPage = lazy(() => import('@/pages/overview').then((module) => ({ default: module.OverviewPage })))
+const PublishPage = lazy(() => import('@/pages/publish').then((module) => ({ default: module.PublishPage })))
+const ContentsPage = lazy(() => import('@/pages/contents').then((module) => ({ default: module.ContentsPage })))
+const CommentsPage = lazy(() => import('@/pages/comments').then((module) => ({ default: module.CommentsPage })))
+const DiscoverPage = lazy(() => import('@/pages/discover').then((module) => ({ default: module.DiscoverPage })))
+const HistoryPage = lazy(() => import('@/pages/history').then((module) => ({ default: module.HistoryPage })))
+const AvatarPage = lazy(() => import('@/pages/avatar').then((module) => ({ default: module.AvatarPage })))
+const AgentPage = lazy(() => import('@/pages/agent').then((module) => ({ default: module.AgentPage })))
+const JobsPage = lazy(() => import('@/pages/jobs').then((module) => ({ default: module.JobsPage })))
+const SettingsPage = lazy(() => import('@/pages/settings').then((module) => ({ default: module.SettingsPage })))
 
 export function App() {
   return (
     <Routes>
+      <Route
+        path='/setup'
+        element={
+          <Suspense
+            fallback={
+              <div className='flex h-full items-center justify-center bg-bg'>
+                <Spinner />
+              </div>
+            }
+          >
+            <SetupPage />
+          </Suspense>
+        }
+      />
       <Route element={<Shell />}>
         <Route path='/' element={<OverviewPage />} />
-        <Route path='/setup' element={<SetupPage />} />
         <Route path='/publish' element={<PublishPage />} />
         <Route path='/contents' element={<ContentsPage />} />
         <Route path='/comments' element={<CommentsPage />} />
@@ -28,7 +44,7 @@ export function App() {
         <Route path='/avatar/code' element={<AgentPage />} />
         <Route path='/jobs' element={<JobsPage />} />
         <Route path='/settings' element={<SettingsPage />} />
-        <Route path='*' element={<Navigate to='/' replace />} />
+        <Route path='*' element={<PageSkeleton />} />
       </Route>
     </Routes>
   )

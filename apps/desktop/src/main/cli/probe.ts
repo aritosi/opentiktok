@@ -50,9 +50,25 @@ export function compareVersions(a: string, b: string): number {
 
 export function parseHelpGroups(help: string): string[] {
   const groups = new Set<string>()
+  let inCommands = false
+  let started = false
   for (const line of help.split('\n')) {
-    const match = /^\s{2,}([a-z][a-z0-9-]+)\s{2,}\S/.exec(line)
-    if (match?.[1]) groups.add(match[1])
+    if (/^(Available Commands|Groups|Commands):\s*$/i.test(line.trim())) {
+      inCommands = true
+      continue
+    }
+    if (!inCommands) continue
+    if (!line.trim()) {
+      if (started) break
+      continue
+    }
+    const match = /^\s+([a-z][a-z0-9-]*)\s+\S/.exec(line)
+    if (match?.[1]) {
+      groups.add(match[1])
+      started = true
+      continue
+    }
+    if (started) break
   }
   return [...groups].sort()
 }

@@ -27,6 +27,7 @@
   --wb-shadow-card: 0 1px 2px rgba(16, 20, 30, 0.04);
   --wb-sidebar: rgba(247, 247, 249, 0.86);
   --wb-titlebar: rgba(246, 246, 248, 0.82);
+  --wb-slider-value: 0%;
 
   --motion-click: 120ms;
   --motion-fade: 160ms;
@@ -240,6 +241,24 @@
   }
 }
 
+.wb-list-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+
+@keyframes wb-vt-out {
+  to { opacity: 0; }
+}
+
+@keyframes wb-vt-in {
+  from { opacity: 0; }
+}
+
+@keyframes wb-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+
 @keyframes wb-pulse {
   0%,
   100% {
@@ -270,7 +289,50 @@
   animation: wb-pulse 1.6s ease-in-out infinite;
 }
 
+.wb-indeterminate {
+  animation: wb-indeterminate 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.wb-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--wb-accent) 0 var(--wb-slider-value, 0%),
+    var(--wb-surface-3) var(--wb-slider-value, 0%) 100%
+  );
+}
+
+.wb-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 999px;
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-line-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+.wb-slider:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
+}
+
+::view-transition-old(root) {
+  animation: wb-vt-out 140ms var(--motion-ease) both;
+}
+
+::view-transition-new(root) {
+  animation: wb-vt-in 200ms var(--motion-ease) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+
   .wb-page-enter,
   .wb-pop,
   .wb-fade {

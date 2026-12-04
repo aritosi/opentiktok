@@ -11,6 +11,7 @@ export const IPC = {
   cliReprobe: 'wb:cli:reprobe',
   cliUpdateCheck: 'wb:cli:updateCheck',
   cliUpdate: 'wb:cli:update',
+  cliInstall: 'wb:cli:install',
 
   authStatus: 'wb:auth:status',
   authBegin: 'wb:auth:begin',
@@ -101,6 +102,9 @@ export const IPC = {
   settingsExportWorkspace: 'wb:settings:exportWorkspace',
   settingsDeleteWorkspace: 'wb:settings:deleteWorkspace'
 } as const
+
+export const CLI_INSTALL_PROGRESS = 'wb:cli:install-progress'
+export const CLI_STATUS_CHANGED = 'wb:cli:status-changed'
 
 export type Channel = (typeof IPC)[keyof typeof IPC]
 

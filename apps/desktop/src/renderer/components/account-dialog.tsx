@@ -109,7 +109,7 @@ export function AccountDialog() {
         open={open}
         onOpenChange={setOpen}
         title='账号与档案'
-        description='每个档案绑定独立的 CLI 登录态。切换账号不会改变已提交任务的目标账号。'
+        description='共用档案共享一次授权，独立档案各自保存登录态。切换账号不会改变已提交任务的目标账号。'
         width='max-w-[560px]'
         footer={
           <>
@@ -148,7 +148,7 @@ export function AccountDialog() {
                         {account.nickname ?? account.label}
                       </p>
                       {isActive ? <Badge tone='accent'>当前</Badge> : null}
-                      {account.authDir ? <Badge tone='outline'>独立登录态</Badge> : null}
+                      {account.authMode === 'isolated' ? <Badge tone='outline'>独立登录态</Badge> : null}
                     </div>
                     <p className='truncate text-[11px] text-faint'>
                       {account.openIdMasked ? `open_id ${account.openIdMasked}` : '尚未登录'}
@@ -185,8 +185,8 @@ export function AccountDialog() {
             <div className='grid grid-cols-[1fr_150px_auto] gap-2'>
               <Input placeholder='档案名称，例如「主账号」' value={label} onChange={(event) => setLabel(event.target.value)} />
               <Select value={mode} onChange={(event) => setMode(event.target.value as 'shared' | 'isolated')}>
-                <option value='shared'>使用当前登录态</option>
-                <option value='isolated'>独立登录态目录</option>
+                <option value='shared'>共用应用登录态</option>
+                <option value='isolated'>独立登录态</option>
               </Select>
               <Button variant='secondary' onClick={() => void createAccount()} isLoading={busy === 'create'} disabled={!label.trim()}>
                 创建
@@ -194,7 +194,7 @@ export function AccountDialog() {
             </div>
             {mode === 'isolated' ? (
               <p className='mt-2 text-[11px] leading-4 text-warn'>
-                独立登录态目录位于工作区内；Linux 下 token 未加密，请勿放入仓库或共享目录。
+                独立登录态保存在应用数据目录；Linux 下凭据未加密，请勿备份到共享位置。
               </p>
             ) : null}
           </div>
@@ -203,7 +203,7 @@ export function AccountDialog() {
             <div className='flex items-center justify-between rounded-[10px] border border-line px-3.5 py-2.5'>
               <div>
                 <p className='text-[12px] font-medium text-text'>退出当前账号</p>
-                <p className='text-[11px] text-faint'>会删除本机 CLI 登录态，下次需要重新扫码。</p>
+                <p className='text-[11px] text-faint'>会删除本机登录态；如需在抖音侧撤销，请在 App 的授权管理中移除。</p>
               </div>
               <Button variant='danger' size='sm' onClick={() => setLogoutOpen(true)} isLoading={busy === 'logout'}>
                 退出登录
@@ -242,7 +242,7 @@ export function AccountDialog() {
         open={logoutOpen}
         onOpenChange={setLogoutOpen}
         title='退出登录'
-        description='会删除本机 CLI 登录态，下次使用需要重新扫码。建议先确认没有运行中的写任务。'
+        description='会删除本机登录态，下次使用需要重新扫码。建议先确认没有运行中的写任务。'
         tone='danger'
         confirmLabel='确认退出'
         busy={busy === 'logout'}

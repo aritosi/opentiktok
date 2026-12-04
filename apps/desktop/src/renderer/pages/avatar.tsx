@@ -19,6 +19,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  Segmented,
   Select,
   Skeleton,
   useToast
@@ -26,7 +27,7 @@ import {
 import { Icons } from '@/components/icons'
 import { JobProgress, useJob } from '@/components/job-progress'
 import { t } from '@/i18n/zh-CN'
-import { cn, formatBytes } from '@/lib/utils'
+import { formatBytes } from '@/lib/utils'
 
 const AGREEMENT_URL = 'https://open.douyin.com/docs/avatar-agreement'
 const SCENES: PlatformScene[] = ['comment', 'format', 'im_doppe_single_chat']
@@ -265,7 +266,6 @@ export function AvatarPage() {
     <div className='space-y-5'>
       <PageHeader
         title='AI 分身'
-        description='先查询现状，再创建或修改。创建前必须同时确认场景与人设都为空；查询失败时不允许创建。'
         actions={
           <>
             <Button variant='secondary' onClick={() => navigate('/avatar/code')}>
@@ -298,7 +298,7 @@ export function AvatarPage() {
         <>
           {unknown ? (
             <Alert tone='warn' title='暂时无法确认是否已有分身'>
-              查询失败时不会允许创建，避免重复创建。可以先重试，或检查 CLI 授权。
+              查询失败时不会允许创建，避免重复创建。可以先重试，或检查账号连接。
             </Alert>
           ) : null}
 
@@ -312,7 +312,7 @@ export function AvatarPage() {
             <Card>
               <CardHeader
                 title='分身状态'
-                description='由场景列表与人设共同判断。'
+                description='场景与人设'
                 action={<Badge tone={data.hasAvatar ? 'success' : 'neutral'}>{data.hasAvatar ? '已存在' : '未创建'}</Badge>}
               />
               <div className='space-y-3 p-5'>
@@ -332,7 +332,7 @@ export function AvatarPage() {
                       )}
                     </div>
                     <p className='text-[11px] text-faint'>
-                      分身对话、私信与评论只能在抖音 App 内触发；CLI 不支持主动发送，工作台不提供发送入口。
+                      分身对话、私信与评论只能在抖音 App 内触发，工作台不提供主动发送入口。
                     </p>
                   </>
                 ) : (
@@ -389,7 +389,7 @@ export function AvatarPage() {
             <Card>
               <CardHeader
                 title='音色'
-                description='以本次 tos_object_key 与 resource_path 匹配为准。'
+                description='以本次生成结果为准'
                 action={<Badge tone={data.voice?.hasAvatarVoice ? 'success' : 'neutral'}>{data.voice?.hasAvatarVoice ? '已生成' : '未生成'}</Badge>}
               />
               <div className='space-y-3 p-5'>
@@ -442,7 +442,7 @@ export function AvatarPage() {
             <Card>
               <CardHeader
                 title='自建 Agent'
-                description='代码包、版本与部署状态。'
+                description='代码、版本与部署'
                 action={
                   <Button size='sm' variant='ghost' onClick={() => navigate('/avatar/code')}>
                     管理 <Icons.chevronRight className='size-3' />
@@ -564,24 +564,15 @@ export function AvatarPage() {
       >
         <div className='space-y-4'>
           <Field label='人设方式'>
-            <div className='grid grid-cols-2 gap-2'>
-              {[
-                ['ai', '按视频异步生成'],
-                ['manual', '自填人设']
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  type='button'
-                  onClick={() => setMode(value as typeof mode)}
-                  className={cn(
-                    'h-9 rounded-[8px] border text-[12px]',
-                    mode === value ? 'border-accent bg-accent-soft text-accent-text' : 'border-line text-muted'
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              value={mode}
+              onChange={setMode}
+              ariaLabel='人设方式'
+              items={[
+                { value: 'ai', label: '按视频生成' },
+                { value: 'manual', label: '自填人设' }
+              ]}
+            />
           </Field>
           {mode === 'manual' ? (
             <Field label='人设文本' hint={`${profileDraft.length} / 5000`}>

@@ -5,12 +5,15 @@ import { compareVersions, parseHelpGroups } from '../../src/main/cli/probe'
 describe('能力探测', () => {
   it('解析 help 一级命令', () => {
     const groups = parseHelpGroups(`
-抖音开放 CLI
-  auth              账号与授权
-  video             作品
-  high-code-avatar  自建 Agent
+Douyin OpenAPI command line
+
+Available Commands:
+  auth             登录、授权状态与退出
+  video            查询作品
+  high-code-avatar 查询用户自建 Agent 分身
+  self             检查版本更新
 `)
-    expect(groups).toEqual(['auth', 'high-code-avatar', 'video'])
+    expect(groups).toEqual(['auth', 'high-code-avatar', 'self', 'video'])
   })
 
   it('版本比较遵循 1.0.1 基线', () => {
