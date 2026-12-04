@@ -172,6 +172,8 @@ if (!singleInstance) {
       ctx.logger.error({ module: 'cli', action: 'initialize' }, String(error))
     }
     ctx.logger.info({ module: 'app', action: 'ready' }, `应用启动 ${ctx.appVersion}`)
+    ctx.automation.start()
+    void ctx.sync.initialize()
 
     const cleanup = (): void => {
       try {
@@ -198,6 +200,7 @@ if (!singleInstance) {
       }
     })
     app.on('before-quit', () => {
+      ctx.automation.stop()
       ctx.gateway.shutdown()
       ctx.logger.close()
       ctx.db.close()

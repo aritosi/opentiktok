@@ -2,23 +2,39 @@ import { randomUUID } from 'node:crypto'
 
 import type {
   Account,
+  AgentAttachment,
+  AgentMessage,
+  AgentRun,
+  AgentRunStatus,
+  AgentThread,
+  AgentThreadDetail,
+  AgentToolCall,
   AppSettings,
   ApprovalDto,
   ApprovalSummary,
   AuditEntry,
+  AutomationTask,
   AvatarState,
+  ContentItem,
+  ContentKind,
+  ContentStatus,
   JobDetail,
   JobStatus,
   JobStep,
   JobSummary,
   JobType,
   MediaInfo,
+  MemoryItem,
+  ModelConfigSummary,
+  ModelProvider,
   ReplyDraft,
   SearchKind,
   SearchPage,
   SearchResultItem,
   StepStatus,
+  SyncState,
   UnixMs,
+  VideoSummary,
   Workspace
 } from '../../../shared/types'
 import type { Db } from '../database'
@@ -127,6 +143,11 @@ export class Repos {
           this.db.prepare('DELETE FROM search_result WHERE query_id = ?').run(String(query.id))
         }
         this.db.prepare('DELETE FROM search_query WHERE workspace_id = ?').run(id)
+        this.db.prepare('DELETE FROM content_item WHERE workspace_id = ?').run(id)
+        this.db.prepare('DELETE FROM memory_item WHERE workspace_id = ?').run(id)
+        this.db.prepare('DELETE FROM model_config WHERE workspace_id = ?').run(id)
+        this.db.prepare('DELETE FROM automation_task WHERE workspace_id = ?').run(id)
+        this.db.prepare('DELETE FROM agent_thread WHERE workspace_id = ?').run(id)
         this.db.prepare('DELETE FROM job WHERE workspace_id = ?').run(id)
         this.db.prepare('DELETE FROM media WHERE workspace_id = ?').run(id)
         this.db.prepare('DELETE FROM cli_installation WHERE id = ?').run(id)
@@ -199,7 +220,7 @@ export class Repos {
     }): void => {
       this.db
         .prepare(
-          'UPDATE account SET nickname = ?, open_id = COALESCE(?, open_id), avatar_url = ?, missing_scopes_json = ?, reauth_required = ?, last_status_json = ?, last_checked_at = ? WHERE id = ?'
+          'UPDATE account SET nickname = COALESCE(?, nickname), open_id = COALESCE(?, open_id), avatar_url = COALESCE(?, avatar_url), missing_scopes_json = ?, reauth_required = ?, last_status_json = ?, last_checked_at = ? WHERE id = ?'
         )
         .run(
           input.nickname,
@@ -215,6 +236,41 @@ export class Repos {
     touch: (id: string): void => {
       this.db.prepare('UPDATE account SET last_checked_at = ? WHERE id = ?').run(Date.now(), id)
     },
+    syncProfile: (input: {
+      id: string
+      nickname: string | null
+      openId: string | null
+      avatarUrl: string | null
+      uniqueId: string | null
+      signature: string | null
+      followerCount: number | null
+      followingCount: number | null
+      totalFavorited: number | null
+      awemeCount: number | null
+    }): void => {
+      const now = Date.now()
+      this.db
+        .prepare(
+          `UPDATE account SET nickname = COALESCE(?, nickname), open_id = COALESCE(?, open_id), avatar_url = COALESCE(?, avatar_url),
+             unique_id = COALESCE(?, unique_id), signature = COALESCE(?, signature), follower_count = COALESCE(?, follower_count),
+             following_count = COALESCE(?, following_count), total_favorited = COALESCE(?, total_favorited),
+             aweme_count = COALESCE(?, aweme_count), synced_at = ?, last_checked_at = ? WHERE id = ?`
+        )
+        .run(
+          input.nickname,
+          input.openId,
+          input.avatarUrl,
+          input.uniqueId,
+          input.signature,
+          input.followerCount,
+          input.followingCount,
+          input.totalFavorited,
+          input.awemeCount,
+          now,
+          now,
+          input.id
+        )
+    },
     setLabel: (id: string, label: string): void => {
       this.db.prepare('UPDATE account SET label = ? WHERE id = ?').run(label, id)
     },
@@ -225,6 +281,8 @@ export class Repos {
       this.db.transaction(() => {
         this.db.prepare('DELETE FROM account WHERE id = ?').run(id)
         this.db.prepare('DELETE FROM avatar_state WHERE account_id = ?').run(id)
+        this.db.prepare('DELETE FROM content_item WHERE account_id = ?').run(id)
+        this.db.prepare('DELETE FROM memory_item WHERE account_id = ?').run(id)
       })
     },
     count: (workspaceId: string): number => {
@@ -260,6 +318,595 @@ export class Repos {
         fingerprint: asString(row.help_fingerprint),
         at: Number(row.last_verified_at)
       }
+    }
+  }
+
+  videos = {
+    upsert: (accountId: string, video: VideoSummary, raw?: unknown): void => {
+      if (!video.videoId) return
+      const now = Date.now()
+      this.db
+        .prepare(
+          `INSERT INTO video(account_id, video_id, title, description, caption, cover_url, share_url, create_time,
+             duration_ms, media_type, digg_count, comment_count, share_count, collect_count, play_count, is_private,
+             author_name, raw_json, synced_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id, video_id) DO UPDATE SET title = excluded.title, description = excluded.description,
+             caption = excluded.caption, cover_url = excluded.cover_url, share_url = excluded.share_url,
+             create_time = excluded.create_time, duration_ms = excluded.duration_ms, media_type = excluded.media_type,
+             digg_count = excluded.digg_count, comment_count = excluded.comment_count, share_count = excluded.share_count,
+             collect_count = excluded.collect_count, play_count = excluded.play_count, is_private = excluded.is_private,
+             author_name = excluded.author_name, raw_json = excluded.raw_json, synced_at = excluded.synced_at`
+        )
+        .run(
+          accountId,
+          video.videoId,
+          video.title,
+          (video as VideoSummary & { description?: string | null }).description ?? null,
+          (video as VideoSummary & { caption?: string | null }).caption ?? null,
+          video.coverUrl,
+          video.shareUrl ?? null,
+          video.createTime,
+          video.durationMs,
+          video.mediaType,
+          video.stats.digg,
+          video.stats.comment,
+          video.stats.share,
+          video.stats.collect ?? null,
+          video.stats.play,
+          video.isPrivate === null ? null : video.isPrivate ? 1 : 0,
+          video.authorName,
+          raw === undefined ? null : JSON.stringify(raw),
+          video.syncedAt ?? now
+        )
+    },
+    list: (accountId: string, input: { limit: number; maxTime?: string | undefined }): VideoSummary[] => {
+      const params: (string | number)[] = [accountId]
+      let where = 'account_id = ?'
+      if (input.maxTime) {
+        where += ' AND create_time IS NOT NULL AND create_time < ?'
+        params.push(Number(input.maxTime))
+      }
+      params.push(input.limit)
+      const rows = this.db
+        .prepare(`SELECT * FROM video WHERE ${where} ORDER BY create_time DESC LIMIT ?`)
+        .all(...params) as Row[]
+      return rows.map(mapVideoRow)
+    },
+    get: (accountId: string, videoId: string): VideoSummary | null => {
+      const row = this.db
+        .prepare('SELECT * FROM video WHERE account_id = ? AND video_id = ?')
+        .get(accountId, videoId) as Row | undefined
+      return row ? mapVideoRow(row) : null
+    },
+    count: (accountId: string): number => {
+      const row = this.db.prepare('SELECT COUNT(*) AS n FROM video WHERE account_id = ?').get(accountId) as Row
+      return Number(row.n ?? 0)
+    },
+    syncState: (accountId: string): {
+      state: SyncState
+      lastSyncedAt: UnixMs | null
+      lastError: string | null
+      remoteVideoCount: number | null
+    } => {
+      const row = this.db
+        .prepare('SELECT * FROM video_sync_state WHERE account_id = ?')
+        .get(accountId) as Row | undefined
+      return row
+        ? {
+            state: String(row.state) as SyncState,
+            lastSyncedAt: asNumber(row.last_synced_at),
+            lastError: asString(row.last_error),
+            remoteVideoCount: asNumber(row.remote_video_count)
+          }
+        : { state: 'idle', lastSyncedAt: null, lastError: null, remoteVideoCount: null }
+    },
+    setSyncState: (input: {
+      accountId: string
+      state: SyncState
+      lastSyncedAt?: number | null
+      lastError?: string | null
+      remoteVideoCount?: number | null
+    }): void => {
+      this.db
+        .prepare(
+          `INSERT INTO video_sync_state(account_id, state, last_synced_at, last_error, remote_video_count, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(account_id) DO UPDATE SET state = excluded.state,
+             last_synced_at = COALESCE(excluded.last_synced_at, video_sync_state.last_synced_at),
+             last_error = excluded.last_error,
+             remote_video_count = COALESCE(excluded.remote_video_count, video_sync_state.remote_video_count),
+             updated_at = excluded.updated_at`
+        )
+        .run(
+          input.accountId,
+          input.state,
+          input.lastSyncedAt ?? null,
+          input.lastError ?? null,
+          input.remoteVideoCount ?? null,
+          Date.now()
+        )
+    }
+  }
+
+  content = {
+    list: (workspaceId: string, kind?: ContentKind | undefined, accountId?: string | null): ContentItem[] => {
+      const params: (string)[] = [workspaceId]
+      let where = 'workspace_id = ?'
+      if (kind) {
+        where += ' AND kind = ?'
+        params.push(kind)
+      }
+      if (accountId) {
+        where += ' AND account_id = ?'
+        params.push(accountId)
+      }
+      const rows = this.db
+        .prepare(`SELECT * FROM content_item WHERE ${where} ORDER BY updated_at DESC`)
+        .all(...params) as Row[]
+      return rows.map(mapContentRow)
+    },
+    get: (id: string): ContentItem | null => {
+      const row = this.db.prepare('SELECT * FROM content_item WHERE id = ?').get(id) as Row | undefined
+      return row ? mapContentRow(row) : null
+    },
+    save: (input: {
+      id?: string | undefined
+      workspaceId: string
+      accountId: string | null
+      kind: ContentKind
+      title: string
+      body: string
+      status?: ContentStatus | undefined
+      source?: string | undefined
+      meta?: Record<string, unknown> | undefined
+    }): ContentItem => {
+      const now = Date.now()
+      if (input.id) {
+        this.db
+          .prepare(
+            `UPDATE content_item SET kind = ?, title = ?, body = ?, status = ?, source = ?, meta_json = ?, updated_at = ? WHERE id = ?`
+          )
+          .run(
+            input.kind,
+            input.title,
+            input.body,
+            input.status ?? 'idea',
+            input.source ?? 'manual',
+            JSON.stringify(input.meta ?? {}),
+            now,
+            input.id
+          )
+        return this.content.get(input.id)!
+      }
+      const id = randomUUID()
+      this.db
+        .prepare(
+          `INSERT INTO content_item(id, workspace_id, account_id, kind, title, body, meta_json, status, source, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.workspaceId,
+          input.accountId,
+          input.kind,
+          input.title,
+          input.body,
+          JSON.stringify(input.meta ?? {}),
+          input.status ?? 'idea',
+          input.source ?? 'manual',
+          now,
+          now
+        )
+      return this.content.get(id)!
+    },
+    remove: (id: string): void => {
+      this.db.prepare('DELETE FROM content_item WHERE id = ?').run(id)
+    }
+  }
+
+  memory = {
+    list: (workspaceId: string, accountId: string | null): MemoryItem[] => {
+      const rows = this.db
+        .prepare(
+          'SELECT * FROM memory_item WHERE workspace_id = ? AND (account_id = ? OR account_id IS NULL) ORDER BY updated_at DESC'
+        )
+        .all(workspaceId, accountId) as Row[]
+      return rows.map(mapMemoryRow)
+    },
+    save: (input: {
+      id?: string | undefined
+      workspaceId: string
+      accountId: string | null
+      kind: MemoryItem['kind']
+      category: string
+      content: string
+      source: string
+      confidence: number
+    }): MemoryItem => {
+      const now = Date.now()
+      if (input.id) {
+        this.db
+          .prepare(
+            'UPDATE memory_item SET kind = ?, category = ?, content = ?, source = ?, confidence = ?, updated_at = ? WHERE id = ?'
+          )
+          .run(input.kind, input.category, input.content, input.source, input.confidence, now, input.id)
+        return this.memory.get(input.id)!
+      }
+      const id = randomUUID()
+      this.db
+        .prepare(
+          `INSERT INTO memory_item(id, workspace_id, account_id, kind, category, content, source, confidence, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.workspaceId,
+          input.accountId,
+          input.kind,
+          input.category,
+          input.content,
+          input.source,
+          input.confidence,
+          now,
+          now
+        )
+      return this.memory.get(id)!
+    },
+    get: (id: string): MemoryItem | null => {
+      const row = this.db.prepare('SELECT * FROM memory_item WHERE id = ?').get(id) as Row | undefined
+      return row ? mapMemoryRow(row) : null
+    },
+    remove: (id: string): void => {
+      this.db.prepare('DELETE FROM memory_item WHERE id = ?').run(id)
+    },
+    clear: (workspaceId: string, accountId: string | null): number => {
+      const result = this.db
+        .prepare('DELETE FROM memory_item WHERE workspace_id = ? AND (account_id = ? OR account_id IS NULL)')
+        .run(workspaceId, accountId)
+      return Number(result.changes ?? 0)
+    }
+  }
+
+  models = {
+    list: (workspaceId: string): ModelConfigSummary[] => {
+      const rows = this.db
+        .prepare('SELECT * FROM model_config WHERE workspace_id = ? ORDER BY is_default DESC, updated_at DESC')
+        .all(workspaceId) as Row[]
+      return rows.map(mapModelRow)
+    },
+    getRow: (id: string): Row | null => {
+      const row = this.db.prepare('SELECT * FROM model_config WHERE id = ?').get(id) as Row | undefined
+      return row ?? null
+    },
+    save: (input: {
+      id?: string | undefined
+      workspaceId: string
+      provider: ModelProvider
+      label: string
+      baseUrl: string
+      model: string
+      keyCipher?: string | undefined
+      keyHint?: string | null | undefined
+      isDefault: boolean
+      tools: boolean
+    }): ModelConfigSummary => {
+      const now = Date.now()
+      const id = input.id ?? randomUUID()
+      this.db.transaction(() => {
+        if (input.isDefault) {
+          this.db.prepare('UPDATE model_config SET is_default = 0 WHERE workspace_id = ?').run(input.workspaceId)
+        }
+        if (input.id) {
+          this.db
+            .prepare(
+              `UPDATE model_config SET provider = ?, label = ?, base_url = ?, model = ?, key_cipher = COALESCE(?, key_cipher),
+                 key_hint = COALESCE(?, key_hint), is_default = ?, tools = ?, updated_at = ? WHERE id = ?`
+            )
+            .run(
+              input.provider,
+              input.label,
+              input.baseUrl,
+              input.model,
+              input.keyCipher ?? null,
+              input.keyHint ?? null,
+              input.isDefault ? 1 : 0,
+              input.tools ? 1 : 0,
+              now,
+              id
+            )
+        } else {
+          this.db
+            .prepare(
+              `INSERT INTO model_config(id, workspace_id, provider, label, base_url, model, key_cipher, key_hint, is_default, tools, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              id,
+              input.workspaceId,
+              input.provider,
+              input.label,
+              input.baseUrl,
+              input.model,
+              input.keyCipher ?? null,
+              input.keyHint ?? null,
+              input.isDefault ? 1 : 0,
+              input.tools ? 1 : 0,
+              now,
+              now
+            )
+        }
+      })
+      const row = this.models.getRow(id)!
+      return mapModelRow(row)
+    },
+    remove: (id: string, workspaceId: string): void => {
+      this.db.transaction(() => {
+        this.db.prepare('DELETE FROM model_config WHERE id = ?').run(id)
+        const next = this.db
+          .prepare('SELECT id FROM model_config WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 1')
+          .get(workspaceId) as Row | undefined
+        if (next) this.db.prepare('UPDATE model_config SET is_default = 1 WHERE id = ?').run(String(next.id))
+      })
+    },
+    markTest: (id: string, ok: boolean, error: string | null): void => {
+      this.db
+        .prepare('UPDATE model_config SET last_test_at = ?, last_test_ok = ?, last_test_error = ? WHERE id = ?')
+        .run(Date.now(), ok ? 1 : 0, error, id)
+    }
+  }
+
+  automation = {
+    list: (workspaceId: string, accountId?: string | null): AutomationTask[] => {
+      const rows = accountId
+        ? (this.db
+            .prepare('SELECT * FROM automation_task WHERE workspace_id = ? AND (account_id = ? OR account_id IS NULL) ORDER BY created_at DESC')
+            .all(workspaceId, accountId) as Row[])
+        : (this.db
+            .prepare('SELECT * FROM automation_task WHERE workspace_id = ? ORDER BY created_at DESC')
+            .all(workspaceId) as Row[])
+      return rows.map(mapAutomationRow)
+    },
+    get: (id: string): AutomationTask | null => {
+      const row = this.db.prepare('SELECT * FROM automation_task WHERE id = ?').get(id) as Row | undefined
+      return row ? mapAutomationRow(row) : null
+    },
+    save: (input: {
+      id?: string | undefined
+      workspaceId: string
+      accountId: string | null
+      name: string
+      kind: 'sync' | 'agent'
+      intervalMinutes: number
+      prompt: string | null
+      enabled: boolean
+    }): AutomationTask => {
+      const now = Date.now()
+      const id = input.id ?? randomUUID()
+      const nextRunAt = input.enabled ? now + input.intervalMinutes * 60_000 : null
+      if (input.id) {
+        const current = this.automation.get(input.id)
+        this.db
+          .prepare(
+            `UPDATE automation_task SET name = ?, kind = ?, interval_minutes = ?, prompt = ?, enabled = ?,
+               next_run_at = ?, updated_at = ? WHERE id = ?`
+          )
+          .run(
+            input.name,
+            input.kind,
+            input.intervalMinutes,
+            input.prompt,
+            input.enabled ? 1 : 0,
+            input.enabled ? current?.nextRunAt ?? nextRunAt : null,
+            now,
+            input.id
+          )
+      } else {
+        this.db
+          .prepare(
+            `INSERT INTO automation_task(id, workspace_id, account_id, name, kind, interval_minutes, prompt, enabled, next_run_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            id,
+            input.workspaceId,
+            input.accountId,
+            input.name,
+            input.kind,
+            input.intervalMinutes,
+            input.prompt,
+            input.enabled ? 1 : 0,
+            nextRunAt,
+            now,
+            now
+          )
+      }
+      return this.automation.get(id)!
+    },
+    remove: (id: string): void => {
+      this.db.prepare('DELETE FROM automation_task WHERE id = ?').run(id)
+    },
+    due: (now: number, accountId?: string | null): AutomationTask[] => {
+      const rows = accountId
+        ? (this.db
+            .prepare('SELECT * FROM automation_task WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? AND (account_id = ? OR account_id IS NULL) ORDER BY next_run_at LIMIT 3')
+            .all(now, accountId) as Row[])
+        : (this.db
+            .prepare('SELECT * FROM automation_task WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at LIMIT 3')
+            .all(now) as Row[])
+      return rows.map(mapAutomationRow)
+    },
+    markRun: (id: string, status: string, error: string | null, intervalMinutes: number): void => {
+      const now = Date.now()
+      this.db
+        .prepare(
+          'UPDATE automation_task SET last_run_at = ?, next_run_at = ?, last_status = ?, last_error = ?, updated_at = ? WHERE id = ?'
+        )
+        .run(now, now + intervalMinutes * 60_000, status, error, now, id)
+    }
+  }
+
+  agent = {
+    createThread: (input: { workspaceId: string; accountId: string | null; title: string }): AgentThread => {
+      const id = randomUUID()
+      const now = Date.now()
+      this.db
+        .prepare('INSERT INTO agent_thread(id, workspace_id, account_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, input.workspaceId, input.accountId, input.title, now, now)
+      return this.agent.getThread(id)!
+    },
+    listThreads: (workspaceId: string, accountId?: string | null, limit = 50): AgentThread[] => {
+      const params: (string | number)[] = [workspaceId]
+      let where = 't.workspace_id = ?'
+      if (accountId) {
+        where += ' AND (t.account_id = ? OR t.account_id IS NULL)'
+        params.push(accountId)
+      }
+      params.push(limit)
+      const rows = this.db
+        .prepare(
+          `SELECT t.*, (SELECT COUNT(*) FROM agent_message m WHERE m.thread_id = t.id) AS message_count,
+             (SELECT content FROM agent_message m WHERE m.thread_id = t.id AND m.role = 'user' ORDER BY m.seq DESC LIMIT 1) AS preview
+           FROM agent_thread t WHERE ${where} ORDER BY t.updated_at DESC LIMIT ?`
+        )
+        .all(...params) as Row[]
+      return rows.map(mapAgentThreadRow)
+    },
+    getThread: (id: string): AgentThread | null => {
+      const row = this.db
+        .prepare(
+          `SELECT t.*, (SELECT COUNT(*) FROM agent_message m WHERE m.thread_id = t.id) AS message_count,
+             (SELECT content FROM agent_message m WHERE m.thread_id = t.id AND m.role = 'user' ORDER BY m.seq DESC LIMIT 1) AS preview
+           FROM agent_thread t WHERE t.id = ?`
+        )
+        .get(id) as Row | undefined
+      return row ? mapAgentThreadRow(row) : null
+    },
+    detail: (id: string): AgentThreadDetail | null => {
+      const thread = this.agent.getThread(id)
+      if (!thread) return null
+      const rows = this.db
+        .prepare('SELECT * FROM agent_message WHERE thread_id = ? ORDER BY seq')
+        .all(id) as Row[]
+      return { thread, messages: rows.map(mapAgentMessageRow), runs: this.agent.listRuns(id) }
+    },
+    appendMessage: (input: {
+      threadId: string
+      role: AgentMessage['role']
+      content: string
+      toolCalls?: AgentToolCall[] | null
+      toolCallId?: string | null
+      toolName?: string | null
+      status?: string | null
+      attachments?: AgentAttachment[] | null
+    }): AgentMessage => {
+      const id = randomUUID()
+      const now = Date.now()
+      const seqRow = this.db
+        .prepare('SELECT MAX(seq) AS n FROM agent_message WHERE thread_id = ?')
+        .get(input.threadId) as Row
+      const seq = Number(seqRow.n ?? 0) + 1
+      this.db
+        .prepare(
+          `INSERT INTO agent_message(id, thread_id, seq, role, content, tool_calls_json, tool_call_id, tool_name, status, attachments_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.threadId,
+          seq,
+          input.role,
+          input.content,
+          input.toolCalls ? JSON.stringify(input.toolCalls) : null,
+          input.toolCallId ?? null,
+          input.toolName ?? null,
+          input.status ?? null,
+          input.attachments && input.attachments.length > 0 ? JSON.stringify(input.attachments) : null,
+          now
+        )
+      this.db.prepare('UPDATE agent_thread SET updated_at = ? WHERE id = ?').run(now, input.threadId)
+      const row = this.db.prepare('SELECT * FROM agent_message WHERE id = ?').get(id) as Row
+      return mapAgentMessageRow(row)
+    },
+    updateToolCalls: (messageId: string, calls: AgentToolCall[]): void => {
+      this.db
+        .prepare('UPDATE agent_message SET tool_calls_json = ? WHERE id = ?')
+        .run(JSON.stringify(calls), messageId)
+    },
+    deleteThread: (id: string): void => {
+      this.db.prepare('DELETE FROM agent_thread WHERE id = ?').run(id)
+    },
+    createRun: (input: {
+      threadId: string
+      provider: string
+      model: string
+    }): AgentRun => {
+      const id = randomUUID()
+      const now = Date.now()
+      this.db
+        .prepare('INSERT INTO agent_run(id, thread_id, status, provider, model, started_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, input.threadId, 'running', input.provider, input.model, now)
+      return {
+        id,
+        threadId: input.threadId,
+        status: 'running',
+        error: null,
+        provider: input.provider,
+        model: input.model,
+        steps: 0,
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        startedAt: now,
+        finishedAt: null
+      }
+    },
+    finishRun: (
+      id: string,
+      status: AgentRunStatus,
+      error: string | null,
+      steps: number,
+      usage?: { promptTokens: number; completionTokens: number; totalTokens: number }
+    ): void => {
+      this.db
+        .prepare(
+          'UPDATE agent_run SET status = ?, error = ?, steps = ?, prompt_tokens = ?, completion_tokens = ?, total_tokens = ?, finished_at = ? WHERE id = ?'
+        )
+        .run(
+          status,
+          error,
+          steps,
+          usage?.promptTokens ?? 0,
+          usage?.completionTokens ?? 0,
+          usage?.totalTokens ?? 0,
+          Date.now(),
+          id
+        )
+    },
+    recoverRuns: (): number => {
+      const result = this.db
+        .prepare("UPDATE agent_run SET status = 'failed', error = '应用重启，任务中断', finished_at = ? WHERE status = 'running'")
+        .run(Date.now())
+      return Number(result.changes ?? 0)
+    },
+    listRuns: (threadId: string, limit = 10): AgentRun[] => {
+      const rows = this.db
+        .prepare('SELECT * FROM agent_run WHERE thread_id = ? ORDER BY started_at DESC LIMIT ?')
+        .all(threadId, limit) as Row[]
+      return rows.map((row) => ({
+        id: String(row.id),
+        threadId: String(row.thread_id),
+        status: String(row.status) as AgentRunStatus,
+        error: asString(row.error),
+        provider: asString(row.provider),
+        model: asString(row.model),
+        steps: Number(row.steps ?? 0),
+        promptTokens: Number(row.prompt_tokens ?? 0),
+        completionTokens: Number(row.completion_tokens ?? 0),
+        totalTokens: Number(row.total_tokens ?? 0),
+        startedAt: Number(row.started_at),
+        finishedAt: asNumber(row.finished_at)
+      }))
     }
   }
 
@@ -595,6 +1242,18 @@ export class Repos {
     get: (id: string): MediaInfo | null => {
       const row = this.db.prepare('SELECT * FROM media WHERE id = ?').get(id) as Row | undefined
       return row ? mapMedia(row) : null
+    },
+    list: (workspaceId: string, kind?: MediaInfo['kind']): MediaInfo[] => {
+      const params: string[] = [workspaceId]
+      let where = 'workspace_id = ?'
+      if (kind) {
+        where += ' AND kind = ?'
+        params.push(kind)
+      }
+      const rows = this.db
+        .prepare(`SELECT * FROM media WHERE ${where} ORDER BY created_at DESC LIMIT 200`)
+        .all(...params) as Row[]
+      return rows.map(mapMedia)
     }
   }
 
@@ -1019,10 +1678,17 @@ function mapAccount(row: Row): Account {
     authDir: asString(row.auth_dir),
     authMode: authMode(asString(row.auth_dir)),
     loggedIn: status.logged_in === true,
-    credentialStatus: null,
+    credentialStatus: typeof status.credential_status === 'string' ? status.credential_status : null,
     missingScopes: safeJson<string[]>(row.missing_scopes_json, []),
     reauthorizationRequired: Number(row.reauth_required ?? 0) === 1,
     lastCheckedAt: asNumber(row.last_checked_at),
+    uniqueId: asString(row.unique_id),
+    signature: asString(row.signature),
+    followerCount: asNumber(row.follower_count),
+    followingCount: asNumber(row.following_count),
+    totalFavorited: asNumber(row.total_favorited),
+    awemeCount: asNumber(row.aweme_count),
+    syncedAt: asNumber(row.synced_at),
     createdAt: Number(row.created_at)
   }
 }
@@ -1139,6 +1805,121 @@ function mapSearchResult(row: Row): SearchResultItem {
     createTime: stats.createTime ?? null,
     durationMs: stats.durationMs ?? null,
     mark: (asString(row.mark) as SearchResultItem['mark']) ?? null
+  }
+}
+
+function mapVideoRow(row: Row): VideoSummary {
+  return {
+    videoId: String(row.video_id),
+    title: String(row.title ?? ''),
+    coverUrl: asString(row.cover_url),
+    createTime: asNumber(row.create_time),
+    durationMs: asNumber(row.duration_ms),
+    mediaType: String(row.media_type ?? 'unknown') as VideoSummary['mediaType'],
+    stats: {
+      digg: Number(row.digg_count ?? 0),
+      comment: Number(row.comment_count ?? 0),
+      share: Number(row.share_count ?? 0),
+      collect: asNumber(row.collect_count),
+      play: asNumber(row.play_count)
+    },
+    authorName: asString(row.author_name),
+    isPrivate: row.is_private === null || row.is_private === undefined ? null : Number(row.is_private) === 1,
+    shareUrl: asString(row.share_url),
+    description: asString(row.description),
+    caption: asString(row.caption),
+    syncedAt: asNumber(row.synced_at) ?? undefined
+  }
+}
+
+function mapContentRow(row: Row): ContentItem {
+  return {
+    id: String(row.id),
+    kind: String(row.kind) as ContentKind,
+    title: String(row.title ?? ''),
+    body: String(row.body ?? ''),
+    status: String(row.status ?? 'idea') as ContentStatus,
+    source: String(row.source ?? 'manual'),
+    meta: safeJson<Record<string, unknown>>(row.meta_json, {}),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at)
+  }
+}
+
+function mapMemoryRow(row: Row): MemoryItem {
+  return {
+    id: String(row.id),
+    accountId: asString(row.account_id),
+    kind: String(row.kind) as MemoryItem['kind'],
+    category: String(row.category ?? 'general'),
+    content: String(row.content ?? ''),
+    source: String(row.source ?? 'user'),
+    confidence: Number(row.confidence ?? 1),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at)
+  }
+}
+
+function mapModelRow(row: Row): ModelConfigSummary {
+  return {
+    id: String(row.id),
+    provider: String(row.provider) as ModelProvider,
+    label: String(row.label),
+    baseUrl: String(row.base_url),
+    model: String(row.model),
+    hasKey: Boolean(row.key_cipher),
+    keyHint: asString(row.key_hint),
+    isDefault: Number(row.is_default ?? 0) === 1,
+    tools: Number(row.tools ?? 1) === 1,
+    lastTestAt: asNumber(row.last_test_at),
+    lastTestOk: row.last_test_ok === null || row.last_test_ok === undefined ? null : Number(row.last_test_ok) === 1,
+    lastTestError: asString(row.last_test_error)
+  }
+}
+
+function mapAutomationRow(row: Row): AutomationTask {
+  return {
+    id: String(row.id),
+    accountId: asString(row.account_id),
+    name: String(row.name),
+    kind: String(row.kind) as AutomationTask['kind'],
+    intervalMinutes: Number(row.interval_minutes),
+    prompt: asString(row.prompt),
+    enabled: Number(row.enabled ?? 1) === 1,
+    lastRunAt: asNumber(row.last_run_at),
+    nextRunAt: asNumber(row.next_run_at),
+    lastStatus: asString(row.last_status),
+    lastError: asString(row.last_error),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at)
+  }
+}
+
+function mapAgentThreadRow(row: Row): AgentThread {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    accountId: asString(row.account_id),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+    messageCount: Number(row.message_count ?? 0),
+    preview: asString(row.preview)
+  }
+}
+
+function mapAgentMessageRow(row: Row): AgentMessage {
+  return {
+    id: String(row.id),
+    threadId: String(row.thread_id),
+    seq: Number(row.seq),
+    role: String(row.role) as AgentMessage['role'],
+    content: String(row.content ?? ''),
+    toolCalls: safeJson<AgentToolCall[] | null>(row.tool_calls_json, null),
+    toolCallId: asString(row.tool_call_id),
+    toolName: asString(row.tool_name),
+    status: asString(row.status),
+    attachments: safeJson<AgentAttachment[] | null>(row.attachments_json, null),
+    createdAt: Number(row.created_at)
   }
 }
 

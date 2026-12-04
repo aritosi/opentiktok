@@ -616,8 +616,30 @@ export function useToast(): ToastContextValue {
 
 /* ---------------- misc ---------------- */
 
-export function AvatarBubble({ name, size = 32 }: { name: string | null | undefined; size?: number }) {
+export function AvatarBubble({
+  name,
+  size = 32,
+  src
+}: {
+  name: string | null | undefined
+  size?: number
+  src?: string | null
+}) {
+  const [failed, setFailed] = React.useState(false)
   const text = (name ?? '抖').trim().slice(0, 1) || '抖'
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={name ?? '头像'}
+        width={size}
+        height={size}
+        onError={() => setFailed(true)}
+        className='shrink-0 rounded-full border border-line object-cover'
+        style={{ width: size, height: size }}
+      />
+    )
+  }
   return (
     <span
       className='inline-flex shrink-0 items-center justify-center rounded-full bg-surface-3 font-semibold text-muted'
@@ -629,7 +651,26 @@ export function AvatarBubble({ name, size = 32 }: { name: string | null | undefi
   )
 }
 
-export function CoverPlaceholder({ className }: { className?: string }) {
+export function CoverPlaceholder({
+  className,
+  src,
+  alt
+}: {
+  className?: string
+  src?: string | null
+  alt?: string
+}) {
+  const [failed, setFailed] = React.useState(false)
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt={alt ?? ''}
+        onError={() => setFailed(true)}
+        className={cn('shrink-0 rounded-[8px] border border-line object-cover', className)}
+      />
+    )
+  }
   return (
     <div
       className={cn(

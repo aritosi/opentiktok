@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
-import { CLI_INSTALL_PROGRESS, CLI_STATUS_CHANGED, IPC, type Channel, type IpcResult } from '../shared/ipc'
+import { AGENT_EVENT, CLI_INSTALL_PROGRESS, CLI_STATUS_CHANGED, IPC, SYNC_EVENT, type Channel, type IpcResult } from '../shared/ipc'
 import type { WbApi } from '../shared/contracts'
 
 function invoke<T>(channel: Channel, payload?: unknown): Promise<IpcResult<T>> {
@@ -11,7 +11,8 @@ const wb: WbApi = {
   app: {
     bootstrap: () => invoke(IPC.appBootstrap),
     openExternal: (input) => invoke(IPC.appOpenExternal, input),
-    openLogs: () => invoke(IPC.appOpenLogs)
+    openLogs: () => invoke(IPC.appOpenLogs),
+    pickText: () => invoke(IPC.appPickText)
   },
   cli: {
     status: () => invoke(IPC.cliStatus),
@@ -54,7 +55,8 @@ const wb: WbApi = {
   },
   media: {
     pick: (input) => invoke(IPC.mediaPick, input),
-    inspect: (input) => invoke(IPC.mediaInspect, input)
+    inspect: (input) => invoke(IPC.mediaInspect, input),
+    list: (input) => invoke(IPC.mediaList, input ?? {})
   },
   dashboard: {
     get: () => invoke(IPC.dashboardGet)
@@ -132,6 +134,49 @@ const wb: WbApi = {
     clearCache: (input) => invoke(IPC.settingsClearCache, input),
     exportWorkspace: (input) => invoke(IPC.settingsExportWorkspace, input),
     deleteWorkspace: (input) => invoke(IPC.settingsDeleteWorkspace, input)
+  },
+  sync: {
+    status: () => invoke(IPC.syncStatus),
+    refresh: (input) => invoke(IPC.syncRefresh, input ?? {}),
+    onEvent: (callback) => {
+      const listener = (_event: IpcRendererEvent, payload: Parameters<typeof callback>[0]): void => callback(payload)
+      ipcRenderer.on(SYNC_EVENT, listener)
+      return () => ipcRenderer.removeListener(SYNC_EVENT, listener)
+    }
+  },
+  chat: {
+    threads: () => invoke(IPC.chatThreads),
+    thread: (input) => invoke(IPC.chatThread, input),
+    send: (input) => invoke(IPC.chatSend, input),
+    cancel: (input) => invoke(IPC.chatCancel, input),
+    remove: (input) => invoke(IPC.chatDelete, input),
+    models: () => invoke(IPC.chatModels),
+    saveModel: (input) => invoke(IPC.chatModelSave, input),
+    removeModel: (input) => invoke(IPC.chatModelRemove, input),
+    testModel: (input) => invoke(IPC.chatModelTest, input),
+    skills: () => invoke(IPC.chatSkills),
+    onEvent: (callback) => {
+      const listener = (_event: IpcRendererEvent, payload: Parameters<typeof callback>[0]): void => callback(payload)
+      ipcRenderer.on(AGENT_EVENT, listener)
+      return () => ipcRenderer.removeListener(AGENT_EVENT, listener)
+    }
+  },
+  content: {
+    list: (input) => invoke(IPC.contentList, input ?? {}),
+    save: (input) => invoke(IPC.contentSave, input),
+    remove: (input) => invoke(IPC.contentRemove, input)
+  },
+  memory: {
+    list: (input) => invoke(IPC.memoryList, input ?? {}),
+    save: (input) => invoke(IPC.memorySave, input),
+    remove: (input) => invoke(IPC.memoryRemove, input),
+    clear: () => invoke(IPC.memoryClear)
+  },
+  automation: {
+    list: () => invoke(IPC.automationList),
+    save: (input) => invoke(IPC.automationSave, input),
+    remove: (input) => invoke(IPC.automationRemove, input),
+    run: (input) => invoke(IPC.automationRun, input)
   }
 }
 

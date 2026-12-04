@@ -7,15 +7,25 @@ export type { Channel, IpcResult }
 
 import type {
   Account,
+  AgentEvent,
+  AgentSendInput,
+  AgentSendResult,
+  AgentThreadDetail,
+  AgentThreadSummary,
   AppSettings,
   ApprovalDto,
   AuditEntry,
   AuthStatus,
+  AutomationInput,
+  AutomationTask,
   AvatarState,
   Bootstrap,
   CliInstallProgress,
   CliStatus,
   CommentPage,
+  ContentInput,
+  ContentItem,
+  ContentKind,
   DashboardData,
   DiagnosticsData,
   HighCodeState,
@@ -25,10 +35,18 @@ import type {
   JobSummary,
   JobType,
   MediaInfo,
+  MemoryInput,
+  MemoryItem,
+  ModelConfigInput,
+  ModelConfigSummary,
+  ModelTestResult,
   RelationPage,
   ReplyDraft,
   SearchKind,
   SearchPage,
+  SkillInfo,
+  SyncEvent,
+  SyncStatus,
   UnixMs,
   UserProfile,
   VideoDetail,
@@ -43,6 +61,7 @@ export const requestSchemas = {
   [IPC.appBootstrap]: empty,
   [IPC.appOpenExternal]: z.object({ url: z.string().url().startsWith('https://') }).strict(),
   [IPC.appOpenLogs]: empty,
+  [IPC.appPickText]: empty,
 
   [IPC.cliStatus]: empty,
   [IPC.cliReprobe]: z.object({ path: z.string().min(1).optional() }).strict(),
@@ -79,6 +98,7 @@ export const requestSchemas = {
   [IPC.mediaInspect]: z
     .object({ path: z.string().min(1), kind: z.enum(['video', 'image', 'zip', 'audio']) })
     .strict(),
+  [IPC.mediaList]: z.object({ kind: z.enum(['video', 'image', 'zip', 'audio']).optional() }).strict(),
 
   [IPC.dashboardGet]: empty,
 
@@ -276,7 +296,91 @@ export const requestSchemas = {
   [IPC.settingsExportWorkspace]: z.object({ workspaceId: z.string().min(1) }).strict(),
   [IPC.settingsDeleteWorkspace]: z
     .object({ workspaceId: z.string().min(1), confirmName: z.string().min(1), deleteAuthDir: z.boolean() })
-    .strict()
+    .strict(),
+
+  [IPC.syncStatus]: empty,
+  [IPC.syncRefresh]: z
+    .object({ force: z.boolean().optional(), includeComments: z.boolean().optional() })
+    .strict(),
+
+  [IPC.chatThreads]: empty,
+  [IPC.chatThread]: z.object({ threadId: z.string().min(1) }).strict(),
+  [IPC.chatSend]: z
+    .object({
+      threadId: z.string().min(1).optional(),
+      text: z.string().min(1).max(8000),
+      modelId: z.string().min(1).optional(),
+      accountId: z.string().min(1).optional(),
+      attachments: z
+        .array(
+          z
+            .object({ path: z.string().min(1), name: z.string().min(1).max(200), kind: z.literal('image') })
+            .strict()
+        )
+        .max(4)
+        .optional()
+    })
+    .strict(),
+  [IPC.chatCancel]: z.object({ runId: z.string().min(1) }).strict(),
+  [IPC.chatDelete]: z.object({ threadId: z.string().min(1) }).strict(),
+  [IPC.chatModels]: empty,
+  [IPC.chatModelSave]: z
+    .object({
+      id: z.string().min(1).optional(),
+      provider: z.enum(['openai', 'anthropic', 'gemini', 'deepseek', 'qwen', 'zhipu', 'custom']),
+      label: z.string().min(1).max(60),
+      baseUrl: z.string().url(),
+      model: z.string().min(1).max(120),
+      apiKey: z.string().min(1).max(500).optional(),
+      isDefault: z.boolean().optional(),
+      tools: z.boolean().optional()
+    })
+    .strict(),
+  [IPC.chatModelRemove]: z.object({ id: z.string().min(1) }).strict(),
+  [IPC.chatModelTest]: z.object({ id: z.string().min(1) }).strict(),
+  [IPC.chatSkills]: empty,
+
+  [IPC.contentList]: z.object({ kind: z.enum(['idea', 'topic', 'script', 'draft', 'plan']).optional() }).strict(),
+  [IPC.contentSave]: z
+    .object({
+      id: z.string().min(1).optional(),
+      kind: z.enum(['idea', 'topic', 'script', 'draft', 'plan']),
+      title: z.string().max(200),
+      body: z.string().max(20000),
+      status: z.enum(['idea', 'draft', 'ready', 'published', 'archived']).optional(),
+      source: z.string().max(40).optional(),
+      meta: z.record(z.unknown()).optional()
+    })
+    .strict(),
+  [IPC.contentRemove]: z.object({ id: z.string().min(1) }).strict(),
+
+  [IPC.memoryList]: z.object({ accountId: z.string().optional() }).strict(),
+  [IPC.memorySave]: z
+    .object({
+      id: z.string().min(1).optional(),
+      kind: z.enum(['fact', 'user', 'inference']),
+      category: z.string().max(40).optional(),
+      content: z.string().min(1).max(2000),
+      source: z.string().max(40).optional(),
+      confidence: z.number().min(0).max(1).optional()
+    })
+    .strict(),
+  [IPC.memoryRemove]: z.object({ id: z.string().min(1) }).strict(),
+  [IPC.memoryClear]: empty,
+
+  [IPC.automationList]: empty,
+  [IPC.automationSave]: z
+    .object({
+      id: z.string().min(1).optional(),
+      name: z.string().min(1).max(60),
+      kind: z.enum(['sync', 'agent']),
+      intervalMinutes: z.number().int().min(5).max(10080),
+      prompt: z.string().max(4000).nullable().optional(),
+      enabled: z.boolean().optional()
+    })
+    .strict(),
+  [IPC.automationRemove]: z.object({ id: z.string().min(1) }).strict(),
+  [IPC.automationRun]: z.object({ id: z.string().min(1) }).strict()
 } satisfies Record<Channel, z.ZodTypeAny>
 
 export type SchemaFor<C extends Channel> = (typeof requestSchemas)[C]
@@ -523,6 +627,7 @@ export interface WbApi {
     bootstrap(): Promise<IpcResult<Bootstrap>>
     openExternal(input: { url: string }): Promise<IpcResult<{ opened: boolean }>>
     openLogs(): Promise<IpcResult<{ opened: boolean }>>
+    pickText(): Promise<IpcResult<{ name: string; content: string } | null>>
   }
   cli: {
     status(): Promise<IpcResult<CliStatus>>
@@ -558,6 +663,7 @@ export interface WbApi {
   media: {
     pick(input: { kind: 'video' | 'image' | 'zip' | 'audio' }): Promise<IpcResult<MediaInfo | null>>
     inspect(input: { path: string; kind: 'video' | 'image' | 'zip' | 'audio' }): Promise<IpcResult<MediaInfo>>
+    list(input?: { kind?: 'video' | 'image' | 'zip' | 'audio' }): Promise<IpcResult<MediaInfo[]>>
   }
   dashboard: {
     get(): Promise<IpcResult<DashboardData>>
@@ -683,6 +789,41 @@ export interface WbApi {
     clearCache(input: { scope: 'responses' | 'all' }): Promise<IpcResult<{ cleared: number }>>
     exportWorkspace(input: { workspaceId: string }): Promise<IpcResult<ExportResult>>
     deleteWorkspace(input: { workspaceId: string; confirmName: string; deleteAuthDir: boolean }): Promise<IpcResult<{ removed: boolean }>>
+  }
+  sync: {
+    status(): Promise<IpcResult<SyncStatus>>
+    refresh(input?: { force?: boolean; includeComments?: boolean }): Promise<IpcResult<SyncStatus>>
+    onEvent(callback: (event: SyncEvent) => void): () => void
+  }
+  chat: {
+    threads(): Promise<IpcResult<AgentThreadSummary>>
+    thread(input: { threadId: string }): Promise<IpcResult<AgentThreadDetail>>
+    send(input: AgentSendInput): Promise<IpcResult<AgentSendResult>>
+    cancel(input: { runId: string }): Promise<IpcResult<{ canceled: boolean }>>
+    remove(input: { threadId: string }): Promise<IpcResult<{ removed: boolean }>>
+    models(): Promise<IpcResult<{ models: ModelConfigSummary[]; defaultModelId: string | null }>>
+    saveModel(input: ModelConfigInput): Promise<IpcResult<ModelConfigSummary>>
+    removeModel(input: { id: string }): Promise<IpcResult<{ removed: boolean }>>
+    testModel(input: { id: string }): Promise<IpcResult<ModelTestResult>>
+    skills(): Promise<IpcResult<SkillInfo[]>>
+    onEvent(callback: (event: AgentEvent) => void): () => void
+  }
+  content: {
+    list(input?: { kind?: ContentKind }): Promise<IpcResult<ContentItem[]>>
+    save(input: ContentInput): Promise<IpcResult<ContentItem>>
+    remove(input: { id: string }): Promise<IpcResult<{ removed: boolean }>>
+  }
+  memory: {
+    list(input?: { accountId?: string }): Promise<IpcResult<MemoryItem[]>>
+    save(input: MemoryInput): Promise<IpcResult<MemoryItem>>
+    remove(input: { id: string }): Promise<IpcResult<{ removed: boolean }>>
+    clear(): Promise<IpcResult<{ cleared: number }>>
+  }
+  automation: {
+    list(): Promise<IpcResult<AutomationTask[]>>
+    save(input: AutomationInput): Promise<IpcResult<AutomationTask>>
+    remove(input: { id: string }): Promise<IpcResult<{ removed: boolean }>>
+    run(input: { id: string }): Promise<IpcResult<{ started: boolean }>>
   }
 }
 

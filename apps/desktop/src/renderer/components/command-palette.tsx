@@ -41,14 +41,16 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     {
       label: '前往',
       items: [
-        { label: '总览', icon: Icons.dashboard, run: () => navigate('/'), keywords: 'overview home' },
-        { label: '发布视频', icon: Icons.publish, run: () => navigate('/publish'), keywords: 'publish upload' },
+        { label: '首页', icon: Icons.dashboard, run: () => navigate('/'), keywords: 'overview home' },
+        { label: 'Agent', icon: Icons.agent, run: () => navigate('/agent'), keywords: 'agent chat task' },
+        { label: '创作中心', icon: Icons.content, run: () => navigate('/create'), keywords: 'create content draft topic' },
         { label: '作品库', icon: Icons.video, run: () => navigate('/contents'), keywords: 'videos works' },
+        { label: '发布视频', icon: Icons.publish, run: () => navigate('/publish'), keywords: 'publish upload' },
         { label: '评论运营', icon: Icons.comment, run: () => navigate('/comments'), keywords: 'comments reply' },
         { label: '选题搜索', icon: Icons.search, run: () => navigate('/discover'), keywords: 'search discover' },
         { label: '观看历史', icon: Icons.history, run: () => navigate('/history'), keywords: 'history' },
-        { label: 'AI 分身', icon: Icons.avatar, run: () => navigate('/avatar'), keywords: 'avatar' },
-        { label: '自建 Agent', icon: Icons.code, run: () => navigate('/avatar/code'), keywords: 'agent code' },
+        { label: '抖音分身', icon: Icons.avatar, run: () => navigate('/avatar'), keywords: 'avatar' },
+        { label: '自建分身', icon: Icons.code, run: () => navigate('/avatar/code'), keywords: 'agent code' },
         { label: '任务中心', icon: Icons.jobs, run: () => navigate('/jobs'), keywords: 'jobs audit' },
         { label: '设置', icon: Icons.settings, run: () => navigate('/settings'), keywords: 'settings preferences' }
       ]

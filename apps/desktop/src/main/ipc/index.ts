@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, ipcMain, dialog, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 
@@ -18,6 +18,7 @@ import { isInside, workspaceAgentDir, workspaceAuthDir, workspaceDir, workspaceM
 import { asRecord, asText, pick } from '../cli/mappers'
 import { csvCell } from '../services/discover'
 import { redactText, redactValue } from '../cli/redact'
+import { listSkills } from '../agent/skills'
 
 export function registerIpc(
   ctx: AppContext,
@@ -142,6 +143,25 @@ export function registerIpc(
   handle(IPC.appOpenLogs, () => {
     void shell.openPath(ctx.paths.logs)
     return { opened: true }
+  })
+  handle(IPC.appPickText, async () => {
+    const window = getWindow()
+    if (!window) throw new AppError('INTERNAL', '窗口未就绪')
+    const result = await dialog.showOpenDialog(window, {
+      title: '选择文本文件',
+      properties: ['openFile'],
+      filters: [
+        { name: '文本与数据', extensions: ['txt', 'md', 'markdown', 'json', 'csv', 'log'] },
+        { name: '全部文件', extensions: ['*'] }
+      ]
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    const path = result.filePaths[0]
+    const stat = statSync(path)
+    if (!stat.isFile() || stat.size > 512 * 1024) {
+      throw new AppError('FILE_INVALID', '文本文件不能超过 512 KiB')
+    }
+    return { name: path.split(/[\\/]/).pop() ?? '附件', content: readFileSync(path, 'utf8') }
   })
 
   // ---- cli ----
@@ -281,8 +301,16 @@ export function registerIpc(
 
   // ---- auth ----
   handle(IPC.authStatus, ({ accountId }) => ctx.auth.status(accountId))
-  handle(IPC.authBegin, ({ accountId }) => ctx.auth.begin(accountId))
-  handle(IPC.authComplete, ({ sessionId }) => ctx.auth.complete(sessionId))
+  handle(IPC.authBegin, async ({ accountId }) => {
+    const session = await ctx.auth.begin(accountId)
+    if (session.status === 'logged_in') void ctx.sync.refresh({ force: true }).catch(() => undefined)
+    return session
+  })
+  handle(IPC.authComplete, async ({ sessionId }) => {
+    const session = await ctx.auth.complete(sessionId)
+    if (session.status === 'logged_in') void ctx.sync.refresh({ force: true }).catch(() => undefined)
+    return session
+  })
   handle(IPC.authCancel, ({ sessionId }) => ctx.auth.cancel(sessionId))
   handle(IPC.authLogout, ({ accountId }) => ctx.auth.logout(accountId))
 
@@ -291,6 +319,7 @@ export function registerIpc(
   handle(IPC.accountsCreate, (input) => ctx.auth.createAccount(input))
   handle(IPC.accountsSetActive, ({ accountId }) => {
     ctx.auth.setActive(accountId)
+    void ctx.sync.refresh({ force: true }).catch(() => undefined)
     return { accountId }
   })
   handle(IPC.accountsRename, ({ accountId, label }) => ctx.auth.rename(accountId, label))
@@ -320,6 +349,7 @@ export function registerIpc(
   // ---- media ----
   handle(IPC.mediaPick, ({ kind }) => ctx.media.pick(kind))
   handle(IPC.mediaInspect, ({ path, kind }) => ctx.media.inspect(path, kind))
+  handle(IPC.mediaList, ({ kind }) => ctx.repos.media.list(ctx.workspaceId(), kind))
 
   // ---- dashboard ----
   handle(IPC.dashboardGet, () => ctx.dashboard.get())
@@ -788,6 +818,101 @@ export function registerIpc(
     await removeWorkspace(ctx, workspaceId, confirmName, deleteAuthDir)
     return { removed: true }
   })
+
+  // ---- sync ----
+  handle(IPC.syncStatus, () => ctx.sync.status())
+  handle(IPC.syncRefresh, (input) => ctx.sync.refresh(input))
+
+  // ---- agent chat ----
+  handle(IPC.chatThreads, () => {
+    const models = ctx.models.list()
+    return {
+      threads: ctx.repos.agent.listThreads(ctx.workspaceId(), ctx.activeAccountId()),
+      models,
+      defaultModelId: ctx.models.defaultId()
+    }
+  })
+  handle(IPC.chatThread, ({ threadId }) => {
+    const detail = ctx.repos.agent.detail(threadId)
+    if (!detail) throw new AppError('NOT_FOUND', '会话不存在')
+    const active = ctx.activeAccountId()
+    if (detail.thread.accountId && active && detail.thread.accountId !== active) {
+      throw new AppError('NOT_FOUND', '会话不属于当前账号')
+    }
+    return detail
+  })
+  handle(IPC.chatSend, (input) => ctx.runtime.send(input))
+  handle(IPC.chatCancel, ({ runId }) => ({ canceled: ctx.runtime.cancel(runId) }))
+  handle(IPC.chatDelete, ({ threadId }) => {
+    ctx.repos.agent.deleteThread(threadId)
+    return { removed: true }
+  })
+  handle(IPC.chatModels, () => ({
+    models: ctx.models.list(),
+    defaultModelId: ctx.models.defaultId()
+  }))
+  handle(IPC.chatModelSave, (input) => ctx.models.save(input))
+  handle(IPC.chatModelRemove, ({ id }) => {
+    ctx.models.remove(id)
+    return { removed: true }
+  })
+  handle(IPC.chatModelTest, ({ id }) => ctx.models.test(id))
+  handle(IPC.chatSkills, () => listSkills())
+
+  // ---- content center ----
+  handle(IPC.contentList, (input) =>
+    ctx.repos.content.list(ctx.workspaceId(), input?.kind, ctx.activeAccountId())
+  )
+  handle(IPC.contentSave, (input) =>
+    ctx.repos.content.save({
+      workspaceId: ctx.workspaceId(),
+      accountId: ctx.activeAccountId(),
+      kind: input.kind,
+      title: input.title,
+      body: input.body,
+      ...(input.status ? { status: input.status } : {}),
+      ...(input.source ? { source: input.source } : {}),
+      ...(input.meta ? { meta: input.meta } : {}),
+      ...(input.id ? { id: input.id } : {})
+    })
+  )
+  handle(IPC.contentRemove, ({ id }) => {
+    ctx.repos.content.remove(id)
+    return { removed: true }
+  })
+
+  // ---- memory ----
+  handle(IPC.memoryList, (input) =>
+    ctx.repos.memory.list(ctx.workspaceId(), input?.accountId ?? ctx.activeAccountId())
+  )
+  handle(IPC.memorySave, (input) =>
+    ctx.repos.memory.save({
+      workspaceId: ctx.workspaceId(),
+      accountId: ctx.activeAccountId(),
+      kind: input.kind,
+      category: input.category ?? 'general',
+      content: input.content,
+      source: input.source ?? 'user',
+      confidence: input.confidence ?? 1,
+      ...(input.id ? { id: input.id } : {})
+    })
+  )
+  handle(IPC.memoryRemove, ({ id }) => {
+    ctx.repos.memory.remove(id)
+    return { removed: true }
+  })
+  handle(IPC.memoryClear, () => ({
+    cleared: ctx.repos.memory.clear(ctx.workspaceId(), ctx.activeAccountId())
+  }))
+
+  // ---- automation ----
+  handle(IPC.automationList, () => ctx.automation.list())
+  handle(IPC.automationSave, (input) => ctx.automation.save(input))
+  handle(IPC.automationRemove, ({ id }) => {
+    ctx.automation.remove(id)
+    return { removed: true }
+  })
+  handle(IPC.automationRun, ({ id }) => ctx.automation.runNow(id))
 }
 
 async function removeWorkspace(

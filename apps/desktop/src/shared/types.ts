@@ -49,6 +49,13 @@ export interface Account {
   missingScopes: string[]
   reauthorizationRequired: boolean
   lastCheckedAt: UnixMs | null
+  uniqueId?: string | null
+  signature?: string | null
+  followerCount?: number | null
+  followingCount?: number | null
+  totalFavorited?: number | null
+  awemeCount?: number | null
+  syncedAt?: UnixMs | null
   createdAt: UnixMs
 }
 
@@ -71,6 +78,27 @@ export interface UserProfile {
   uniqueId: string | null
   signature: string | null
   followerCount: number | null
+  followingCount?: number | null
+  totalFavorited?: number | null
+  awemeCount?: number | null
+}
+
+export type SyncState = 'idle' | 'running' | 'ready' | 'error' | 'not_logged_in'
+
+export interface SyncStatus {
+  state: SyncState
+  lastSyncedAt: UnixMs | null
+  lastError: string | null
+  videoCount: number
+  remoteVideoCount: number | null
+  profileSyncedAt: UnixMs | null
+}
+
+export interface SyncEvent {
+  state: SyncState
+  message: string
+  progress: number | null
+  status: SyncStatus
 }
 
 export type CliSource = 'settings' | 'managed' | 'env' | 'path' | 'default' | 'demo' | null
@@ -130,9 +158,13 @@ export interface VideoSummary {
   createTime: UnixMs | null
   durationMs: number | null
   mediaType: 'video' | 'image' | 'unknown'
-  stats: { digg: number; comment: number; share: number; play: number | null }
+  stats: { digg: number; comment: number; share: number; play: number | null; collect?: number | null }
   authorName: string | null
   isPrivate: boolean | null
+  shareUrl?: string | null
+  description?: string | null
+  caption?: string | null
+  syncedAt?: UnixMs
 }
 
 export interface VideoDetail extends VideoSummary {
@@ -406,6 +438,7 @@ export interface DashboardData {
   followerError: string | null
   profile: UserProfile | null
   profileError: string | null
+  sync: SyncStatus | null
   pending: {
     unknownJobs: number
     awaitingApproval: number
@@ -426,4 +459,240 @@ export interface DiagnosticsData {
   recentErrors: { ts: UnixMs; code: string; message: string }[]
   logsDir: string
   retentionDays: number
+}
+
+/* ---------------- Agent ---------------- */
+
+export type AgentRole = 'user' | 'assistant' | 'tool'
+
+export type AgentToolStatus = 'running' | 'succeeded' | 'failed'
+
+export interface AgentToolCall {
+  id: string
+  name: string
+  arguments: string
+  status: AgentToolStatus
+  summary?: string | null
+  error?: string | null
+}
+
+export interface AgentAttachment {
+  path: string
+  name: string
+  kind: 'image'
+}
+
+export interface AgentMessage {
+  id: string
+  threadId: string
+  seq: number
+  role: AgentRole
+  content: string
+  toolCalls: AgentToolCall[] | null
+  toolCallId: string | null
+  toolName: string | null
+  status: string | null
+  attachments: AgentAttachment[] | null
+  createdAt: UnixMs
+}
+
+export interface AgentThread {
+  id: string
+  title: string
+  accountId: string | null
+  createdAt: UnixMs
+  updatedAt: UnixMs
+  messageCount: number
+  preview: string | null
+}
+
+export interface AgentThreadDetail {
+  thread: AgentThread
+  messages: AgentMessage[]
+  runs: AgentRun[]
+}
+
+export type AgentRunStatus = 'running' | 'succeeded' | 'failed' | 'canceled'
+
+export interface AgentRun {
+  id: string
+  threadId: string
+  status: AgentRunStatus
+  error: string | null
+  provider: string | null
+  model: string | null
+  steps: number
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  startedAt: UnixMs
+  finishedAt: UnixMs | null
+}
+
+export type AgentEventType =
+  | 'run_started'
+  | 'status'
+  | 'message_delta'
+  | 'message'
+  | 'tool_started'
+  | 'tool_finished'
+  | 'run_finished'
+  | 'run_error'
+
+export interface AgentEvent {
+  type: AgentEventType
+  threadId: string
+  runId: string
+  message?: AgentMessage
+  delta?: string
+  toolCall?: AgentToolCall
+  status?: string
+  error?: string
+}
+
+export interface AgentSendInput {
+  threadId?: string
+  text: string
+  modelId?: string
+  accountId?: string
+  attachments?: AgentAttachment[]
+}
+
+export interface AgentSendResult {
+  threadId: string
+  runId: string
+}
+
+export interface AgentThreadSummary {
+  threads: AgentThread[]
+  models: ModelConfigSummary[]
+  defaultModelId: string | null
+}
+
+/* ---------------- Models ---------------- */
+
+export type ModelProvider = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'qwen' | 'zhipu' | 'custom'
+
+export interface ModelConfigSummary {
+  id: string
+  provider: ModelProvider
+  label: string
+  baseUrl: string
+  model: string
+  hasKey: boolean
+  keyHint: string | null
+  isDefault: boolean
+  tools: boolean
+  lastTestAt: UnixMs | null
+  lastTestOk: boolean | null
+  lastTestError: string | null
+}
+
+export interface ModelConfigInput {
+  id?: string
+  provider: ModelProvider
+  label: string
+  baseUrl: string
+  model: string
+  apiKey?: string
+  isDefault?: boolean
+  tools?: boolean
+}
+
+export interface ModelTestResult {
+  ok: boolean
+  message: string
+  latencyMs: number
+  tools: boolean
+  models?: string[]
+}
+
+/* ---------------- Content center ---------------- */
+
+export type ContentKind = 'idea' | 'topic' | 'script' | 'draft' | 'plan'
+
+export type ContentStatus = 'idea' | 'draft' | 'ready' | 'published' | 'archived'
+
+export interface ContentItem {
+  id: string
+  kind: ContentKind
+  title: string
+  body: string
+  status: ContentStatus
+  source: string
+  meta: Record<string, unknown>
+  createdAt: UnixMs
+  updatedAt: UnixMs
+}
+
+export interface ContentInput {
+  id?: string
+  kind: ContentKind
+  title: string
+  body: string
+  status?: ContentStatus
+  source?: string
+  meta?: Record<string, unknown>
+}
+
+/* ---------------- Memory ---------------- */
+
+export type MemoryKind = 'fact' | 'user' | 'inference'
+
+export interface MemoryItem {
+  id: string
+  accountId: string | null
+  kind: MemoryKind
+  category: string
+  content: string
+  source: string
+  confidence: number
+  createdAt: UnixMs
+  updatedAt: UnixMs
+}
+
+export interface MemoryInput {
+  id?: string
+  kind: MemoryKind
+  category?: string
+  content: string
+  source?: string
+  confidence?: number
+}
+
+/* ---------------- Automation ---------------- */
+
+export type AutomationKind = 'sync' | 'agent'
+
+export interface AutomationTask {
+  id: string
+  accountId?: string | null
+  name: string
+  kind: AutomationKind
+  intervalMinutes: number
+  prompt: string | null
+  enabled: boolean
+  lastRunAt: UnixMs | null
+  nextRunAt: UnixMs | null
+  lastStatus: string | null
+  lastError: string | null
+  createdAt: UnixMs
+  updatedAt: UnixMs
+}
+
+export interface AutomationInput {
+  id?: string
+  name: string
+  kind: AutomationKind
+  intervalMinutes: number
+  prompt?: string | null
+  enabled?: boolean
+}
+
+export interface SkillInfo {
+  id: string
+  name: string
+  description: string
+  category: string
+  builtin: boolean
 }

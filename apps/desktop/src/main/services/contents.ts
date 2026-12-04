@@ -25,85 +25,93 @@ import {
   pickDeep
 } from '../cli/mappers'
 import type { AuthService } from './auth'
-
-interface CacheEntry {
-  at: number
-  page: VideoPage
-}
+import type { SyncService } from './sync'
 
 export class ContentsService {
-  private readonly listCache = new Map<string, CacheEntry>()
-  private readonly detailCache = new Map<string, { at: number; video: VideoDetail }>()
-
   constructor(
     private readonly deps: {
       repos: Repos
       gateway: CliGateway
       cli: CliService
       auth: AuthService
-      cacheRaw: (key: string, value: unknown) => void
+      sync: SyncService
     }
   ) {}
 
   async list(input: { count?: number; maxTime?: string; refresh?: boolean }): Promise<VideoPage> {
-    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const count = input.count ?? 20
-    const cacheKey = `${account.id}:${input.maxTime ?? 'first'}:${count}`
-    const cached = this.listCache.get(cacheKey)
-    if (!input.refresh && cached && Date.now() - cached.at < 60_000) return cached.page
-
-    const run = await this.deps.gateway.run(
-      buildVideoList({
-        count,
-        ...(input.maxTime ? { maxTime: input.maxTime } : {})
-      }),
-      { bin: this.deps.cli.bin(), accountId: account.id, authDir: account.authDir }
-    )
-    const data = run.envelope.data
-    const items = listFrom(data, ['video_list', 'aweme_list', 'item_list', 'videos']).map(mapVideo)
-    const hasMore = asBool(pickDeep(data, ['has_more', 'hasMore']) ?? false)
-    const cursorRaw = pickDeep(data, ['cursor', 'next_cursor', 'max_cursor', 'max_time', 'nextMaxTime'])
-    const cursor = cursorRaw === undefined || cursorRaw === null ? null : String(cursorRaw)
+    if (input.refresh || this.deps.repos.videos.count(account.id) === 0) {
+      await this.deps.sync.refresh({ includeComments: false })
+    }
+    const rows = this.deps.repos.videos.list(account.id, {
+      limit: count + 1,
+      ...(input.maxTime ? { maxTime: input.maxTime } : {})
+    })
+    const hasMore = rows.length > count
+    const items = hasMore ? rows.slice(0, count) : rows
     const last = items[items.length - 1]
-    const nextMaxTime = hasMore
-      ? cursor ?? (last?.createTime !== null && last?.createTime !== undefined ? String(last.createTime) : null)
-      : null
-    const page: VideoPage = { items, nextMaxTime, hasMore: hasMore && nextMaxTime !== null }
-    this.listCache.set(cacheKey, { at: Date.now(), page })
-    this.deps.cacheRaw(`contents:${account.id}:${input.maxTime ?? 'first'}`, data)
-    return page
+    return {
+      items,
+      nextMaxTime: hasMore && last?.createTime ? String(last.createTime) : null,
+      hasMore: hasMore && Boolean(last?.createTime)
+    }
   }
 
   async detail(videoIds: string[]): Promise<VideoDetail[]> {
-    await this.deps.cli.ensureReady()
     if (videoIds.length === 0) return []
     if (videoIds.length > 20) throw new AppError('INVALID_ARGUMENT', '一次最多查询 20 个作品')
     const account = this.deps.auth.ensureAccount()
-    const misses = videoIds.filter((id) => {
-      const cached = this.detailCache.get(`${account.id}:${id}`)
-      return !cached || Date.now() - cached.at > 5 * 60 * 1000
-    })
-    if (misses.length > 0) {
-      const run = await this.deps.gateway.run(buildVideoGet(misses), {
-        bin: this.deps.cli.bin(),
-        accountId: account.id,
-        authDir: account.authDir
-      })
-      const items = listFrom(run.envelope.data, ['video_list', 'aweme_list', 'item_list', 'videos'])
-      for (const raw of items) {
-        const video = mapVideoDetail(raw)
-        this.detailCache.set(`${account.id}:${video.videoId}`, { at: Date.now(), video })
+    const results: VideoDetail[] = []
+    const missing: string[] = []
+    for (const id of videoIds) {
+      const cached = this.deps.repos.videos.get(account.id, id)
+      if (cached) {
+        results.push({
+          ...cached,
+          description: cached.description ?? null,
+          caption: cached.caption ?? null,
+          text: cached.caption ?? cached.description ?? null
+        })
+      } else {
+        missing.push(id)
+      }
+    }
+    if (missing.length > 0) {
+      await this.deps.cli.ensureReady()
+      for (const id of missing) {
+        try {
+          const run = await this.deps.gateway.run(buildVideoGet([id]), {
+            bin: this.deps.cli.bin(),
+            accountId: account.id,
+            authDir: account.authDir
+          })
+          const rawItem =
+            pickDeep(run.envelope.data, ['item_info', 'itemInfo']) ??
+            listFrom(run.envelope.data, ['video_list', 'aweme_list', 'item_list', 'videos'])[0] ??
+            null
+          if (!rawItem) continue
+          const video = mapVideoDetail(rawItem)
+          if (!video.videoId) continue
+          this.deps.repos.videos.upsert(account.id, video)
+          results.push(video)
+        } catch {
+          // 单条作品不可读时保留其余结果
+        }
       }
     }
     return videoIds
-      .map((id) => this.detailCache.get(`${account.id}:${id}`)?.video)
+      .map((id) => results.find((video) => video.videoId === id))
       .filter((video): video is VideoDetail => Boolean(video))
   }
 
   async text(videoId: string): Promise<{ videoId: string; text: string | null }> {
-    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
+    const cached = this.deps.repos.videos.get(account.id, videoId)
+    if (cached?.caption || cached?.description) {
+      return { videoId, text: cached.caption ?? cached.description ?? null }
+    }
+    await this.deps.cli.ensureReady()
     const run = await this.deps.gateway.run(buildVideoText(videoId), {
       bin: this.deps.cli.bin(),
       accountId: account.id,
@@ -112,7 +120,7 @@ export class ContentsService {
     const data = asRecord(run.envelope.data)
     return {
       videoId,
-      text: asText(pickDeep(data, ['high_quality_text', 'text', 'desc'])) ?? null
+      text: asText(pickDeep(data, ['high_quality_text', 'caption', 'text', 'desc'])) ?? null
     }
   }
 
@@ -205,19 +213,30 @@ export class ContentsService {
   cacheVideo(video: VideoSummary): void {
     if (!video.videoId) return
     const account = this.deps.auth.ensureAccount()
-    this.detailCache.set(`${account.id}:${video.videoId}`, {
-      at: Date.now(),
-      video: { ...video, description: null, text: null }
-    })
+    this.deps.repos.videos.upsert(account.id, video)
   }
 
   async findVideoByTitle(title: string, since: number): Promise<VideoSummary | null> {
-    const page = await this.list({ count: 30, refresh: true })
-    return (
-      page.items.find(
-        (video) => video.title.trim() === title.trim() && (video.createTime ?? 0) >= since
-      ) ?? null
-    )
+    const account = this.deps.auth.ensureAccount()
+    try {
+      await this.deps.sync.refreshAfterWrite()
+    } catch {
+      // 同步失败时继续用只读列表直接核对
+    }
+    const mirrored = this.deps.repos.videos
+      .list(account.id, { limit: 200 })
+      .find((video) => video.title.trim() === title.trim() && (video.createTime ?? 0) >= since)
+    if (mirrored) return mirrored
+    await this.deps.cli.ensureReady()
+    const run = await this.deps.gateway.run(buildVideoList({ count: 30 }), {
+      bin: this.deps.cli.bin(),
+      accountId: account.id,
+      authDir: account.authDir
+    })
+    const items = listFrom(run.envelope.data, ['video_list', 'aweme_list', 'item_list', 'videos']).map(mapVideo)
+    const match = items.find((video) => video.title.trim() === title.trim() && (video.createTime ?? 0) >= since)
+    if (match) this.deps.repos.videos.upsert(account.id, match)
+    return match ?? null
   }
 
   countFrom(value: unknown): number | null {

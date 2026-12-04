@@ -6,6 +6,7 @@ export const IPC = {
   appBootstrap: 'wb:app:bootstrap',
   appOpenExternal: 'wb:app:openExternal',
   appOpenLogs: 'wb:app:openLogs',
+  appPickText: 'wb:app:pickText',
 
   cliStatus: 'wb:cli:status',
   cliReprobe: 'wb:cli:reprobe',
@@ -34,6 +35,7 @@ export const IPC = {
 
   mediaPick: 'wb:media:pick',
   mediaInspect: 'wb:media:inspect',
+  mediaList: 'wb:media:list',
 
   dashboardGet: 'wb:dashboard:get',
 
@@ -100,11 +102,41 @@ export const IPC = {
   settingsExportDiagnostics: 'wb:settings:exportDiagnostics',
   settingsClearCache: 'wb:settings:clearCache',
   settingsExportWorkspace: 'wb:settings:exportWorkspace',
-  settingsDeleteWorkspace: 'wb:settings:deleteWorkspace'
+  settingsDeleteWorkspace: 'wb:settings:deleteWorkspace',
+
+  syncStatus: 'wb:sync:status',
+  syncRefresh: 'wb:sync:refresh',
+
+  chatThreads: 'wb:chat:threads',
+  chatThread: 'wb:chat:thread',
+  chatSend: 'wb:chat:send',
+  chatCancel: 'wb:chat:cancel',
+  chatDelete: 'wb:chat:delete',
+  chatModels: 'wb:chat:models',
+  chatModelSave: 'wb:chat:modelSave',
+  chatModelRemove: 'wb:chat:modelRemove',
+  chatModelTest: 'wb:chat:modelTest',
+  chatSkills: 'wb:chat:skills',
+
+  contentList: 'wb:content:list',
+  contentSave: 'wb:content:save',
+  contentRemove: 'wb:content:remove',
+
+  memoryList: 'wb:memory:list',
+  memorySave: 'wb:memory:save',
+  memoryRemove: 'wb:memory:remove',
+  memoryClear: 'wb:memory:clear',
+
+  automationList: 'wb:automation:list',
+  automationSave: 'wb:automation:save',
+  automationRemove: 'wb:automation:remove',
+  automationRun: 'wb:automation:run'
 } as const
 
 export const CLI_INSTALL_PROGRESS = 'wb:cli:install-progress'
 export const CLI_STATUS_CHANGED = 'wb:cli:status-changed'
+export const SYNC_EVENT = 'wb:sync:event'
+export const AGENT_EVENT = 'wb:agent:event'
 
 export type Channel = (typeof IPC)[keyof typeof IPC]
 

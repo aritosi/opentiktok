@@ -30,6 +30,9 @@ export type ErrorCode =
   | 'INTERNAL'
   | 'UNTRUSTED_FRAME'
   | 'SCOPE_MISSING'
+  | 'MODEL_REQUIRED'
+  | 'MODEL_HTTP'
+  | 'KEYCHAIN_UNAVAILABLE'
 
 export interface ErrorDto {
   code: ErrorCode
@@ -70,7 +73,10 @@ const MESSAGES: Record<ErrorCode, string> = {
   DB_READ_ONLY: '数据库处于只读模式',
   INTERNAL: '应用内部错误',
   UNTRUSTED_FRAME: '来源不受信任',
-  SCOPE_MISSING: '该功能需要重新授权'
+  SCOPE_MISSING: '该功能需要重新授权',
+  MODEL_REQUIRED: '请先配置 AI 模型',
+  MODEL_HTTP: '模型服务调用失败',
+  KEYCHAIN_UNAVAILABLE: '系统安全存储不可用'
 }
 
 export class AppError extends Error {

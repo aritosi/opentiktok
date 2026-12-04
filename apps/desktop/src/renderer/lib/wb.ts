@@ -47,5 +47,13 @@ export const qk = {
   jobRaw: (id: string) => ['jobs', 'raw', id] as const,
   audit: (filters?: unknown) => ['jobs', 'audit', filters ?? null] as const,
   settings: ['settings'] as const,
-  diagnostics: ['settings', 'diagnostics'] as const
+  diagnostics: ['settings', 'diagnostics'] as const,
+  sync: ['sync', 'status'] as const,
+  chatThreads: ['chat', 'threads'] as const,
+  chatThread: (id: string) => ['chat', 'thread', id] as const,
+  chatModels: ['chat', 'models'] as const,
+  chatSkills: ['chat', 'skills'] as const,
+  content: (kind?: string, accountId?: string | null) => ['content', kind ?? 'all', accountId ?? null] as const,
+  memories: ['memory', 'list'] as const,
+  automation: ['automation', 'list'] as const
 }

@@ -18,33 +18,18 @@ const NAV: {
   items: { to: string; label: string; icon: React.ElementType; short: string }[]
 }[] = [
   {
-    group: t.groups.work,
+    group: '工作台',
     items: [
-      { to: '/', label: t.nav.overview, icon: Icons.dashboard, short: '总览' },
-      { to: '/publish', label: t.nav.publish, icon: Icons.publish, short: '发布' }
+      { to: '/', label: '首页', icon: Icons.dashboard, short: '首页' },
+      { to: '/agent', label: 'Agent', icon: Icons.agent, short: 'Agent' },
+      { to: '/create', label: '创作中心', icon: Icons.content, short: '创作' },
+      { to: '/contents', label: '作品', icon: Icons.video, short: '作品' }
     ]
   },
   {
-    group: t.groups.content,
+    group: '系统',
     items: [
-      { to: '/contents', label: t.nav.contents, icon: Icons.video, short: '作品' },
-      { to: '/comments', label: t.nav.comments, icon: Icons.comment, short: '评论' },
-      { to: '/discover', label: t.nav.discover, icon: Icons.search, short: '搜索' },
-      { to: '/history', label: t.nav.history, icon: Icons.history, short: '历史' }
-    ]
-  },
-  {
-    group: t.groups.account,
-    items: [
-      { to: '/avatar', label: t.nav.avatar, icon: Icons.avatar, short: '分身' },
-      { to: '/avatar/code', label: t.nav.agent, icon: Icons.code, short: 'Agent' }
-    ]
-  },
-  {
-    group: t.groups.system,
-    items: [
-      { to: '/jobs', label: t.nav.jobs, icon: Icons.jobs, short: '任务' },
-      { to: '/settings', label: t.nav.settings, icon: Icons.settings, short: '设置' }
+      { to: '/settings', label: '设置', icon: Icons.settings, short: '设置' }
     ]
   }
 ]

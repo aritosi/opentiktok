@@ -176,10 +176,11 @@ export function buildVideoPublish(input: VideoPublishInput): CommandSpec {
 }
 
 export function buildCommentList(videoId: string, pageSize: number, pageToken: string): CommandSpec {
+  const token = pageToken || '0'
   return spec(
     'comment list',
     'read',
-    ['comment', 'list', '--video-id', videoId, '--page-size', String(pageSize), '--page-token', pageToken],
+    ['comment', 'list', '--video-id', videoId, '--page-size', String(pageSize), '--page-token', token],
     ['comment', 'list', '--video-id', '<video-id>', '--page-size', String(pageSize), '--page-token', '<cursor>']
   )
 }
@@ -190,6 +191,7 @@ export function buildCommentReplyList(
   pageSize: number,
   pageToken: string
 ): CommandSpec {
+  const token = pageToken || '0'
   return spec(
     'comment reply-list',
     'read',
@@ -203,7 +205,7 @@ export function buildCommentReplyList(
       '--page-size',
       String(pageSize),
       '--page-token',
-      pageToken
+      token
     ],
     [
       'comment',

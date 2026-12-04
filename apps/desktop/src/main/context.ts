@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import type { BrowserWindow } from 'electron'
 import { app } from 'electron'
 
@@ -18,9 +20,15 @@ import { HistoryService } from './services/history'
 import { AvatarService } from './services/avatar'
 import { AgentService } from './services/agent'
 import { DashboardService } from './services/dashboard'
+import { SyncService } from './services/sync'
+import { ModelService } from './services/models'
+import { ToolRegistry } from './agent/tools'
+import { AgentRuntime } from './agent/runtime'
+import { loadExternalSkills } from './agent/skills'
+import { AutomationService } from './services/automation'
 import { JobEngine } from './jobs/engine'
 import type { AppSettings } from '../shared/types'
-import { CLI_INSTALL_PROGRESS, CLI_STATUS_CHANGED } from '../shared/ipc'
+import { AGENT_EVENT, CLI_INSTALL_PROGRESS, CLI_STATUS_CHANGED, SYNC_EVENT } from '../shared/ipc'
 
 export interface AppContext {
   paths: AppPaths
@@ -40,6 +48,11 @@ export interface AppContext {
   avatar: AvatarService
   agent: AgentService
   dashboard: DashboardService
+  sync: SyncService
+  models: ModelService
+  tools: ToolRegistry
+  runtime: AgentRuntime
+  automation: AutomationService
   jobs: JobEngine
   workspaceId: () => string
   activeAccountId: () => string | null
@@ -132,6 +145,18 @@ export function createContext(getWindow: () => BrowserWindow | null): AppContext
     setActiveAccountId
   })
 
+  const sync = new SyncService({
+    repos,
+    gateway,
+    cli,
+    auth,
+    logger,
+    workspaceId: workspaceIdFn,
+    onEvent: (event) => {
+      getWindow()?.webContents.send(SYNC_EVENT, event)
+    }
+  })
+
   const media = new MediaService({
     repos,
     paths,
@@ -145,7 +170,7 @@ export function createContext(getWindow: () => BrowserWindow | null): AppContext
     gateway,
     cli,
     auth,
-    cacheRaw: () => undefined
+    sync
   })
 
   const comments = new CommentsService({ repos, gateway, cli, auth })
@@ -153,7 +178,7 @@ export function createContext(getWindow: () => BrowserWindow | null): AppContext
   const history = new HistoryService({ gateway, cli, auth })
   const avatar = new AvatarService({ repos, gateway, cli, auth })
   const agent = new AgentService({ gateway, cli, auth, paths, workspaceId: workspaceIdFn })
-  const dashboard = new DashboardService({ repos, gateway, cli, auth, workspaceId: workspaceIdFn })
+  const dashboard = new DashboardService({ repos, auth, sync, workspaceId: workspaceIdFn })
   const jobs = new JobEngine({
     repos,
     gateway,
@@ -167,9 +192,50 @@ export function createContext(getWindow: () => BrowserWindow | null): AppContext
     workspaceId: workspaceIdFn
   })
 
+  const models = new ModelService({ repos, workspaceId: workspaceIdFn })
+  const externalSkills = loadExternalSkills(join(paths.userData, 'skills'))
+  if (externalSkills > 0) {
+    logger.info({ module: 'agent', action: 'skills' }, `已加载 ${externalSkills} 个外部技能`)
+  }
+  const tools = new ToolRegistry({
+    repos,
+    gateway,
+    cli,
+    auth,
+    sync,
+    comments,
+    jobs,
+    logger,
+    workspaceId: workspaceIdFn
+  })
+  const runtime = new AgentRuntime({
+    repos,
+    models,
+    tools,
+    logger,
+    paths,
+    workspaceId: workspaceIdFn,
+    activeAccountId,
+    onEvent: (event) => {
+      getWindow()?.webContents.send(AGENT_EVENT, event)
+    }
+  })
+  const automation = new AutomationService({
+    repos,
+    sync,
+    runtime,
+    logger,
+    workspaceId: workspaceIdFn,
+    activeAccountId
+  })
+
   const recovered = jobs.recoverInterrupted()
   if (recovered > 0) {
     logger.warn({ module: 'jobs', action: 'recover' }, `${recovered} 个任务从 running 转为 unknown`)
+  }
+  const recoveredRuns = repos.agent.recoverRuns()
+  if (recoveredRuns > 0) {
+    logger.warn({ module: 'agent', action: 'recover' }, `${recoveredRuns} 个 Agent 任务因重启中断`)
   }
 
   return {
@@ -190,6 +256,11 @@ export function createContext(getWindow: () => BrowserWindow | null): AppContext
     avatar,
     agent,
     dashboard,
+    sync,
+    models,
+    tools,
+    runtime,
+    automation,
     jobs,
     workspaceId: workspaceIdFn,
     activeAccountId,
