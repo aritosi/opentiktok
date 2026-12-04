@@ -1,0 +1,28 @@
+appId: com.linjian.douyin-workbench
+productName: 抖音工作台
+copyright: Copyright © 2026
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - node_modules/**/*
+  - '!scripts/**'
+  - '!tests/**'
+  - '!src/**'
+  - '!docs/**'
+  - '!release/**'
+asar: true
+npmRebuild: false
+mac:
+  category: public.app-category.productivity
+  identity: null
+  target:
+    - dmg
+win:
+  target:
+    - nsis
+linux:
+  target:
+    - AppImage
