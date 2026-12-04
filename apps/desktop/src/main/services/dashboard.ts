@@ -1,26 +1,19 @@
-import { userInfo } from 'node:os'
-
-import type { DashboardData } from '../../shared/types'
-import { buildFollowerCount } from '../../shared/commands'
+import type { DashboardData, SyncStatus, UserProfile } from '../../shared/types'
 import type { Repos } from '../db/repositories'
-import type { CliGateway } from '../cli/gateway'
-import type { CliService } from '../cli/service'
-import { asNumber, asRecord, pickDeep } from '../cli/mappers'
 import type { AuthService } from './auth'
+import type { SyncService } from './sync'
 
 export class DashboardService {
   constructor(
     private readonly deps: {
       repos: Repos
-      gateway: CliGateway
-      cli: CliService
       auth: AuthService
+      sync: SyncService
       workspaceId: () => string
     }
   ) {}
 
   async get(): Promise<DashboardData> {
-    await this.deps.cli.ensureReady()
     const workspaceId = this.deps.workspaceId()
     const account = this.deps.repos.accounts.findActive(workspaceId)
     const jobs = this.deps.repos.jobs.list({ workspaceId, limit: 200 }, () => null)
@@ -39,55 +32,56 @@ export class DashboardService {
         followerError: null,
         profile: null,
         profileError: null,
+        sync: null,
         pending
       }
     }
 
-    let auth: DashboardData['auth'] = null
-    let followerCount: number | null = null
-    let followerError: string | null = null
-    let profile: DashboardData['profile'] = null
-    let profileError: string | null = null
-
+    let sync: SyncStatus | null = null
     try {
-      auth = await this.deps.auth.status(account.id)
+      sync = await this.deps.sync.status(account.id)
+      if (account.loggedIn) {
+        void this.deps.sync.refreshIfStale().catch(() => undefined)
+      }
     } catch {
-      auth = null
+      sync = null
     }
 
-    if (auth?.loggedIn) {
-      try {
-        profile = await this.deps.auth.refreshProfile(account.id)
-      } catch (error) {
-        profileError = error instanceof Error ? error.message : String(error)
-      }
-      try {
-        const run = await this.deps.gateway.run(buildFollowerCount(), {
-          bin: this.deps.cli.bin(),
-          accountId: account.id,
-          authDir: account.authDir
-        })
-        const value = pickDeep(asRecord(run.envelope.data), ['follower_count', 'followerCount', 'count'])
-        followerCount = asNumber(value)
-        if (followerCount === null) followerError = '返回中缺少粉丝数字段'
-      } catch (error) {
-        followerError = error instanceof Error ? error.message : String(error)
-      }
+    const auth = {
+      loggedIn: account.loggedIn,
+      credentialStatus: account.credentialStatus,
+      expiresAt: null,
+      tokenExpired: false,
+      scopeInsufficient: account.missingScopes.length > 0,
+      missingScopes: account.missingScopes,
+      reauthorizationRequired: account.reauthorizationRequired,
+      message: null
     }
 
-    try {
-      userInfo()
-    } catch {
-      // 忽略无法读取系统用户名的环境
-    }
+    const profile: UserProfile | null =
+      account.nickname || account.syncedAt
+        ? {
+            nickname: account.nickname,
+            avatarUrl: account.avatarUrl,
+            openId: account.openId,
+            openIdMasked: account.openIdMasked,
+            uniqueId: account.uniqueId ?? null,
+            signature: account.signature ?? null,
+            followerCount: account.followerCount ?? null,
+            followingCount: account.followingCount ?? null,
+            totalFavorited: account.totalFavorited ?? null,
+            awemeCount: account.awemeCount ?? null
+          }
+        : null
 
     return {
       account: this.deps.repos.accounts.get(account.id),
       auth,
-      followerCount,
-      followerError,
+      followerCount: account.followerCount ?? null,
+      followerError: sync?.state === 'error' ? sync.lastError : null,
       profile,
-      profileError,
+      profileError: null,
+      sync,
       pending
     }
   }

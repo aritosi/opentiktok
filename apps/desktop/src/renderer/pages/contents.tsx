@@ -113,17 +113,29 @@ export function ContentsPage() {
       <PageHeader
         title='作品'
         actions={
-          <Button
-            variant='secondary'
-            onClick={() => {
-              if (relations) setExportOpen(true)
-              else void works.refetch()
-            }}
-            disabled={!loggedIn}
-          >
-            {relations ? <Icons.download className='size-3.5' /> : <Icons.refresh className='size-3.5' />}
-            {relations ? '导出关系' : '刷新'}
-          </Button>
+          <div className='flex items-center gap-1.5'>
+            {[
+              { label: '评论', to: '/comments', icon: Icons.comment },
+              { label: '搜索', to: '/discover', icon: Icons.search },
+              { label: '历史', to: '/history', icon: Icons.history },
+              { label: '发布', to: '/publish', icon: Icons.publish }
+            ].map((item) => (
+              <Button key={item.to} size='sm' variant='ghost' onClick={() => navigate(item.to)}>
+                <item.icon className='size-3.5' /> {item.label}
+              </Button>
+            ))}
+            <Button
+              variant='secondary'
+              onClick={() => {
+                if (relations) setExportOpen(true)
+                else void works.refetch()
+              }}
+              disabled={!loggedIn}
+            >
+              {relations ? <Icons.download className='size-3.5' /> : <Icons.refresh className='size-3.5' />}
+              {relations ? '导出关系' : '刷新'}
+            </Button>
+          </div>
         }
       />
 
@@ -230,7 +242,7 @@ export function ContentsPage() {
                               onClick={() => setSelected(video)}
                               className='flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-surface-2/60'
                             >
-                              <CoverPlaceholder className='h-12 w-20 shrink-0' />
+                              <CoverPlaceholder className='h-12 w-20 shrink-0' src={video.coverUrl} alt={video.title} />
                               <div className='min-w-0 flex-1'>
                                 <p className='truncate text-[12.5px] text-text'>{video.title || '（无标题）'}</p>
                                 <p className='text-[11px] text-faint'>
@@ -335,7 +347,7 @@ function ContentRow({
       }}
     >
       <button type='button' onClick={onOpen} className='flex min-w-0 flex-1 items-center gap-4 px-5 py-3.5 text-left'>
-        <CoverPlaceholder className='h-16 w-28 shrink-0' />
+        <CoverPlaceholder className='h-16 w-28 shrink-0' src={video.coverUrl} alt={video.title} />
         <div className='min-w-0 flex-1'>
           <p className='truncate text-[13px] font-medium text-text'>{video.title || '（无标题）'}</p>
           <div className='mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-faint'>

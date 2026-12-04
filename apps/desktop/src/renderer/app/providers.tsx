@@ -62,9 +62,24 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <CliStatusBridge />
+      <SyncBridge />
       <ToastProvider>{children}</ToastProvider>
     </QueryClientProvider>
   )
+}
+
+function SyncBridge() {
+  const queryClient = useQueryClient()
+  React.useEffect(() => {
+    return api.sync.onEvent((event) => {
+      queryClient.setQueryData(qk.sync, event.status)
+      if (event.state === 'running') return
+      void queryClient.invalidateQueries({ queryKey: qk.dashboard })
+      void queryClient.invalidateQueries({ queryKey: ['contents'] })
+      void queryClient.invalidateQueries({ queryKey: qk.chatThreads })
+    })
+  }, [queryClient])
+  return null
 }
 
 function CliStatusBridge() {

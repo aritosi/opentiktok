@@ -19,7 +19,7 @@ import type { AppPaths } from '../paths'
 import { workspaceAuthDir, isInside } from '../paths'
 import type { CliGateway } from '../cli/gateway'
 import type { CliService } from '../cli/service'
-import { asBool, asRecord, asText, asLongId, asNumber, asUnixMs, pickDeep } from '../cli/mappers'
+import { asBool, asRecord, asText, asLongId, asNumber, asUnixMs, mapUserProfile, pickDeep } from '../cli/mappers'
 
 interface PendingSession {
   id: string
@@ -384,27 +384,20 @@ export class AuthService {
       accountId: account.id,
       authDir: account.authDir
     })
-    const data = run.envelope.data
-    const openId = asLongId(pickDeep(data, ['open_id', 'openId']))
-    const profile: UserProfile = {
-      nickname: asText(pickDeep(data, ['nickname', 'name'])),
-      avatarUrl: asText(pickDeep(data, ['avatar_url', 'avatar'])),
-      openId,
-      openIdMasked: openId ? `…${openId.slice(-6)}` : null,
-      uniqueId: asText(pickDeep(data, ['unique_id', 'uniqueId'])),
-      signature: asText(pickDeep(data, ['signature', 'desc'])),
-      followerCount: asNumber(pickDeep(data, ['follower_count', 'followerCount']))
-    }
+    const profile = mapUserProfile(run.envelope.data)
     this.profileCache.set(account.id, { at: Date.now(), profile })
-    if (profile.nickname) {
-      this.deps.repos.accounts.updateStatus({
+    if (profile.nickname || profile.openId) {
+      this.deps.repos.accounts.syncProfile({
         id: account.id,
         nickname: profile.nickname,
         openId: profile.openId,
         avatarUrl: profile.avatarUrl,
-        missingScopes: account.missingScopes,
-        reauthorizationRequired: account.reauthorizationRequired,
-        statusJson: JSON.stringify({ logged_in: true })
+        uniqueId: profile.uniqueId,
+        signature: profile.signature,
+        followerCount: profile.followerCount ?? null,
+        followingCount: profile.followingCount ?? null,
+        totalFavorited: profile.totalFavorited ?? null,
+        awemeCount: profile.awemeCount ?? null
       })
     }
     return profile

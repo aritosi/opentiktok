@@ -12,7 +12,9 @@ const CommentsPage = lazy(() => import('@/pages/comments').then((module) => ({ d
 const DiscoverPage = lazy(() => import('@/pages/discover').then((module) => ({ default: module.DiscoverPage })))
 const HistoryPage = lazy(() => import('@/pages/history').then((module) => ({ default: module.HistoryPage })))
 const AvatarPage = lazy(() => import('@/pages/avatar').then((module) => ({ default: module.AvatarPage })))
+const HighCodePage = lazy(() => import('@/pages/high-code').then((module) => ({ default: module.HighCodePage })))
 const AgentPage = lazy(() => import('@/pages/agent').then((module) => ({ default: module.AgentPage })))
+const CreatePage = lazy(() => import('@/pages/create').then((module) => ({ default: module.CreatePage })))
 const JobsPage = lazy(() => import('@/pages/jobs').then((module) => ({ default: module.JobsPage })))
 const SettingsPage = lazy(() => import('@/pages/settings').then((module) => ({ default: module.SettingsPage })))
 
@@ -41,7 +43,9 @@ export function App() {
         <Route path='/discover' element={<DiscoverPage />} />
         <Route path='/history' element={<HistoryPage />} />
         <Route path='/avatar' element={<AvatarPage />} />
-        <Route path='/avatar/code' element={<AgentPage />} />
+        <Route path='/avatar/code' element={<HighCodePage />} />
+        <Route path='/agent' element={<AgentPage />} />
+        <Route path='/create' element={<CreatePage />} />
         <Route path='/jobs' element={<JobsPage />} />
         <Route path='/settings' element={<SettingsPage />} />
         <Route path='*' element={<PageSkeleton />} />

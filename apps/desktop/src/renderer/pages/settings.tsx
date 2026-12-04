@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api, call, qk } from '@/lib/wb'
@@ -8,21 +8,26 @@ import { useUi } from '@/app/store'
 import { t } from '@/i18n/zh-CN'
 import {
   Alert,
+  Badge,
   Button,
   Card,
   CardHeader,
   Checkbox,
   ConfirmDialog,
+  EmptyState,
   Field,
+  IconButton,
   Input,
   PageHeader,
   Segmented,
   Select,
+  Skeleton,
   Switch,
   useToast
 } from '@/components/ui'
 import { Icons } from '@/components/icons'
 import { cn, formatDateTime } from '@/lib/utils'
+import type { ModelConfigSummary } from '@shared/types'
 
 const THEMES: { value: 'system' | 'light' | 'dark'; label: string; icon: React.ElementType }[] = [
   { value: 'system', label: '跟随系统', icon: Icons.laptop },
@@ -40,6 +45,7 @@ export function SettingsPage() {
   const bootstrap = useBootstrap()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const setAccountOpen = useUi((state) => state.setAccountDialogOpen)
   const setSidebarCollapsed = useUi((state) => state.setSidebarCollapsed)
   const { toast } = useToast()
@@ -56,6 +62,14 @@ export function SettingsPage() {
     queryFn: () => call(api.settings.diagnostics()),
     retry: false
   })
+
+  React.useEffect(() => {
+    if (params.get('section') !== 'model') return
+    const timer = window.setTimeout(() => {
+      document.getElementById('model-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [params])
 
   const data = bootstrap.data
   if (!data) return null
@@ -193,9 +207,17 @@ export function SettingsPage() {
         </Alert>
       ) : null}
 
-      <Card>
+      <details className='group rounded-[12px] border border-line bg-surface'>
+        <summary className='flex cursor-pointer list-none items-center justify-between px-4 py-3 text-[12px] font-medium text-text'>
+          高级与诊断
+          <span className='flex items-center gap-2 text-[11px] font-normal text-faint'>
+            组件 {cli.version ?? '未检测'} · {cli.found ? '可用' : '未准备'}
+            <Icons.chevronDown className='size-3.5 transition-transform group-open:rotate-180' />
+          </span>
+        </summary>
+        <Card className='rounded-none border-0 border-t border-line shadow-none'>
         <CardHeader
-          title='连接'
+          title='连接与诊断'
           action={
             <div className='flex gap-2'>
               <Button
@@ -225,6 +247,8 @@ export function SettingsPage() {
             <Row label='状态' value={cli.found ? (activeAccount?.loggedIn ? '已连接' : '已准备，等待登录') : '未准备'} />
             <Row label='版本' value={cli.version ?? '—'} />
             <Row label='发布与回复' value={cli.writesEnabled ? '可用' : '不可用'} />
+            <Row label='open_id' value={activeAccount?.openIdMasked ?? '—'} mono />
+            <Row label='档案方式' value={activeAccount?.authMode === 'isolated' ? '独立登录态' : activeAccount?.authMode === 'shared' ? '共用登录态' : '系统默认'} />
             <details className='group rounded-[8px] border border-line bg-surface-2/60 px-3 py-2'>
               <summary className='flex cursor-default list-none items-center justify-between text-[11.5px] text-muted'>
                 技术信息
@@ -293,7 +317,8 @@ export function SettingsPage() {
             </div>
           </div>
         </div>
-      </Card>
+        </Card>
+      </details>
 
       <div className='grid items-start gap-4 md:grid-cols-2'>
         <Card>
@@ -307,10 +332,10 @@ export function SettingsPage() {
           />
           <div className='space-y-2 p-5 text-[12px]'>
             <Row label='当前' value={activeAccount ? activeAccount.nickname ?? activeAccount.label : '未创建'} />
-            <Row label='open_id' value={activeAccount?.openIdMasked ?? '—'} mono />
-            <Row label='档案数' value={String(data.accounts.length)} />
+            <Row label='抖音号' value={activeAccount?.uniqueId ?? '—'} />
+            <Row label='粉丝' value={activeAccount?.followerCount == null ? '—' : String(activeAccount.followerCount)} />
+            <Row label='作品' value={activeAccount?.awemeCount == null ? '—' : String(activeAccount.awemeCount)} />
             <Row label='账号状态' value={activeAccount?.loggedIn ? '已登录' : '未登录'} />
-            <Row label='档案方式' value={activeAccount?.authMode === 'isolated' ? '独立' : activeAccount?.authMode === 'shared' ? '共用' : '系统'} />
             <p className='pt-1 text-[11px] leading-5 text-faint'>
               登录凭据只保存在本机，退出登录会清除当前账号的授权。
             </p>
@@ -347,6 +372,23 @@ export function SettingsPage() {
           </div>
         </Card>
       </div>
+
+      <ModelSettings />
+
+      <Card>
+        <CardHeader
+          title='自动化'
+          description='定时同步账号数据，或让 Agent 按固定节奏完成运营任务。'
+          action={
+            <Button size='sm' variant='secondary' onClick={() => navigate('/agent?tab=automation')}>
+              管理自动化
+            </Button>
+          }
+        />
+        <div className='px-5 py-3 text-[11.5px] text-muted'>
+          同步任务不需要模型；Agent 任务需要已配置默认模型。应用运行期间后台执行。
+        </div>
+      </Card>
 
       <Card>
         <CardHeader title='工作区与数据' description='数据保存在本机，不上传云端。' />
@@ -525,6 +567,240 @@ export function SettingsPage() {
       </ConfirmDialog>
     </div>
   )
+}
+
+function ModelSettings() {
+  const queryClient = useQueryClient()
+  const { toast } = useToast()
+  const models = useQuery({ queryKey: qk.chatModels, queryFn: () => call(api.chat.models()) })
+  const [form, setForm] = React.useState({
+    id: '',
+    provider: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4.1-mini',
+    apiKey: '',
+    tools: true,
+    isDefault: false
+  })
+  const [busy, setBusy] = React.useState<string | null>(null)
+  const [showKey, setShowKey] = React.useState(false)
+
+  const applyProvider = (provider: string): void => {
+    const preset = PROVIDER_PRESETS[provider] ?? { label: provider, baseUrl: '', model: '' }
+    setForm((current) => ({
+      ...current,
+      provider,
+      label: preset.label,
+      baseUrl: preset.baseUrl,
+      model: preset.model
+    }))
+  }
+
+  const save = async (): Promise<void> => {
+    setBusy('save')
+    try {
+      await call(
+        api.chat.saveModel({
+          ...(form.id ? { id: form.id } : {}),
+          provider: form.provider as ModelConfigSummary['provider'],
+          label: form.label.trim(),
+          baseUrl: form.baseUrl.trim(),
+          model: form.model.trim(),
+          ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+          tools: form.tools,
+          isDefault: form.isDefault
+        })
+      )
+      setForm((current) => ({ ...current, apiKey: '', id: '' }))
+      await queryClient.invalidateQueries({ queryKey: qk.chatModels })
+      await queryClient.invalidateQueries({ queryKey: qk.chatThreads })
+      toast({ title: '模型已保存', tone: 'success' })
+    } catch (error) {
+      toast({ title: '保存失败', description: error instanceof Error ? error.message : String(error), tone: 'error' })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const test = async (id: string): Promise<void> => {
+    setBusy(`test-${id}`)
+    try {
+      const result = await call(api.chat.testModel({ id }))
+      await queryClient.invalidateQueries({ queryKey: qk.chatModels })
+      toast({
+        title: result.ok ? '连接正常' : '连接失败',
+        description: `${result.message} · ${result.latencyMs}ms${result.models?.length ? ` · 检测到 ${result.models.length} 个模型` : ''}`,
+        tone: result.ok ? 'success' : 'error'
+      })
+    } catch (error) {
+      toast({ title: '测试失败', description: error instanceof Error ? error.message : String(error), tone: 'error' })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const remove = async (id: string): Promise<void> => {
+    await call(api.chat.removeModel({ id }))
+    await queryClient.invalidateQueries({ queryKey: qk.chatModels })
+    toast({ title: '模型已删除', tone: 'success' })
+  }
+
+  return (
+    <div id='model-settings' className='grid items-start gap-4 lg:grid-cols-[1fr_360px]'>
+      <Card>
+        <CardHeader
+          title='AI 模型'
+          description='使用你自己的模型服务驱动 Agent；密钥保存在系统安全存储中。'
+          action={<Button size='sm' variant='ghost' onClick={() => void models.refetch()} isLoading={models.isFetching}>刷新</Button>}
+        />
+        {models.isLoading ? (
+          <div className='space-y-2 p-4'>
+            <Skeleton className='h-12' />
+            <Skeleton className='h-12' />
+          </div>
+        ) : models.data && models.data.models.length > 0 ? (
+          <div className='divide-y divide-line'>
+            {models.data.models.map((model) => (
+              <div key={model.id} className='flex items-start gap-3 px-4 py-3'>
+                <span className='mt-0.5 flex size-7 items-center justify-center rounded-[7px] bg-surface-2 text-faint'>
+                  <Icons.agent className='size-3.5' />
+                </span>
+                <div className='min-w-0 flex-1'>
+                  <p className='flex items-center gap-2 text-[12.5px] font-medium text-text'>
+                    {model.label}
+                    {model.isDefault ? <Badge tone='accent'>默认</Badge> : null}
+                    {model.lastTestOk === false ? <Badge tone='danger'>连接失败</Badge> : null}
+                  </p>
+                  <p className='mt-0.5 truncate font-mono text-[10.5px] text-faint'>
+                    {model.provider} · {model.model} · {model.baseUrl}
+                  </p>
+                  <p className='mt-0.5 text-[10.5px] text-faint'>
+                    {model.hasKey ? `密钥 ${model.keyHint ?? '已保存'}` : '未保存密钥'}
+                    {model.lastTestAt ? ` · 测试 ${formatDateTime(model.lastTestAt)}` : ''}
+                    {model.tools ? ' · 支持工具调用' : ' · 仅对话'}
+                  </p>
+                  {model.lastTestError ? <p className='mt-1 text-[10.5px] text-danger'>{model.lastTestError}</p> : null}
+                </div>
+                <div className='flex items-center gap-1'>
+                  <Button size='sm' variant='ghost' onClick={() => void test(model.id)} isLoading={busy === `test-${model.id}`}>
+                    测试
+                  </Button>
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    onClick={() => {
+                      setForm({
+                        id: model.id,
+                        provider: model.provider,
+                        label: model.label,
+                        baseUrl: model.baseUrl,
+                        model: model.model,
+                        apiKey: '',
+                        tools: model.tools,
+                        isDefault: model.isDefault
+                      })
+                    }}
+                  >
+                    编辑
+                  </Button>
+                  <IconButton label='删除' onClick={() => void remove(model.id)}>
+                    <Icons.trash className='size-3.5' />
+                  </IconButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState icon={Icons.key} title='还没有模型' description='添加一个 OpenAI Compatible、Anthropic 或 Gemini 模型。' className='py-10' />
+        )}
+      </Card>
+
+      <Card>
+        <CardHeader title={form.id ? '编辑模型' : '添加模型'} />
+        <div className='space-y-3 p-4'>
+          <Field label='服务商'>
+            <Select value={form.provider} onChange={(event) => applyProvider(event.target.value)}>
+              {Object.entries(PROVIDER_PRESETS).map(([value, preset]) => (
+                <option key={value} value={value}>
+                  {preset.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label='名称'>
+            <Input value={form.label} onChange={(event) => setForm({ ...form, label: event.target.value })} />
+          </Field>
+          <Field label='API Base URL'>
+            <Input value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value })} className='font-mono text-[11px]' />
+          </Field>
+          <Field label='模型名称'>
+            <Input value={form.model} onChange={(event) => setForm({ ...form, model: event.target.value })} className='font-mono text-[11px]' />
+          </Field>
+          <Field label='API Key' hint={form.id ? '留空则不修改' : undefined}>
+            <div className='flex gap-1.5'>
+              <Input
+                type={showKey ? 'text' : 'password'}
+                value={form.apiKey}
+                onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
+                placeholder={form.id ? '已保存' : 'sk-…'}
+                className='font-mono text-[11px]'
+                autoComplete='off'
+              />
+              <Button size='sm' variant='ghost' onClick={() => setShowKey((value) => !value)}>
+                {showKey ? '隐藏' : '显示'}
+              </Button>
+            </div>
+          </Field>
+          <div className='flex items-center justify-between text-[12px]'>
+            <span className='text-muted'>声明支持工具调用</span>
+            <Switch checked={form.tools} onChange={(checked) => setForm({ ...form, tools: checked })} />
+          </div>
+          <div className='flex items-center justify-between text-[12px]'>
+            <span className='text-muted'>设为默认模型</span>
+            <Switch checked={form.isDefault} onChange={(checked) => setForm({ ...form, isDefault: checked })} />
+          </div>
+          <div className='flex gap-2 pt-1'>
+            <Button variant='primary' onClick={() => void save()} isLoading={busy === 'save'} disabled={!form.label.trim() || !form.baseUrl.trim() || !form.model.trim()}>
+              保存
+            </Button>
+            {form.id ? (
+              <Button
+                variant='ghost'
+                onClick={() => {
+                  setForm({
+                    id: '',
+                    provider: 'openai',
+                    label: 'OpenAI',
+                    baseUrl: 'https://api.openai.com/v1',
+                    model: 'gpt-4.1-mini',
+                    apiKey: '',
+                    tools: true,
+                    isDefault: false
+                  })
+                }}
+              >
+                新建
+              </Button>
+            ) : null}
+          </div>
+          <p className='text-[10.5px] leading-4 text-faint'>
+            密钥只保存在系统安全凭据存储中，不写入日志、前端代码或版本库。调用第三方模型时只发送完成任务所需的最小上下文。
+          </p>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; model: string }> = {
+  openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
+  anthropic: { label: 'Anthropic', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-20250514' },
+  gemini: { label: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
+  deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  qwen: { label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  zhipu: { label: '智谱', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.5' },
+  custom: { label: '自定义（OpenAI Compatible）', baseUrl: 'https://api.openai.com/v1', model: '' }
 }
 
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {

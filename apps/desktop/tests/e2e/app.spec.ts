@@ -1,7 +1,10 @@
+import { createServer, type Server } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+
+import type { AgentThreadDetail } from '../../src/shared/types'
 
 interface Running {
   app: ElectronApplication
@@ -11,9 +14,12 @@ interface Running {
   errors: string[]
 }
 
-async function launch(extraEnv: Record<string, string> = {}): Promise<Running> {
-  const userData = mkdtempSync(join(tmpdir(), 'wb-e2e-user-'))
-  const fakeState = mkdtempSync(join(tmpdir(), 'wb-e2e-fake-'))
+async function launch(
+  extraEnv: Record<string, string> = {},
+  existing?: { userData: string; fakeState: string }
+): Promise<Running> {
+  const userData = existing?.userData ?? mkdtempSync(join(tmpdir(), 'wb-e2e-user-'))
+  const fakeState = existing?.fakeState ?? mkdtempSync(join(tmpdir(), 'wb-e2e-fake-'))
   const env: Record<string, string | undefined> = { ...process.env }
   delete env.DOUYIN_OPEN_CLI_AUTH_DIR
   delete env.DOUYIN_OPEN_CLI_CONFIG_DIR
@@ -56,7 +62,7 @@ async function login(page: Page): Promise<void> {
   const enter = page.getByRole('button', { name: '进入工作台' })
   await expect(enter).toBeVisible({ timeout: 25_000 })
   await enter.click()
-  await expect(page.getByRole('link', { name: '总览' })).toBeVisible({ timeout: 25_000 })
+  await expect(page.getByRole('link', { name: '首页' })).toBeVisible({ timeout: 25_000 })
 }
 
 async function waitForJob(page: Page, jobId: string, expected: string, timeoutMs = 20_000): Promise<void> {
@@ -248,14 +254,20 @@ test('首次启动、登录、只读页面与投稿/评论确认链路', async (
     }
 
     const comment = await page.evaluate(async () => {
-      const pageData = await window.wb.contents.list({ count: 1 })
+      const pageData = await window.wb.contents.list({ count: 10 })
       if (!pageData.ok) return null
-      const videoId = pageData.data.items[0]?.videoId
-      if (!videoId) return null
-      const list = await window.wb.comments.list({ videoId })
-      if (!list.ok) return null
-      const target = list.data.items[0]
-      if (!target) return null
+      let videoId: string | null = null
+      let target: { commentId: string; text: string; user: { nickname: string | null } } | null = null
+      for (const video of pageData.data.items) {
+        const list = await window.wb.comments.list({ videoId: video.videoId })
+        if (!list.ok) continue
+        if (list.data.items[0]) {
+          videoId = video.videoId
+          target = list.data.items[0]
+          break
+        }
+      }
+      if (!videoId || !target) return null
       const prep = await window.wb.comments.prepareReply({
         videoId,
         commentId: target.commentId,
@@ -468,5 +480,212 @@ test('自建 Agent：ZIP 校验、上传、发布与部署状态匹配', async (
     await app.close()
     rmSync(userData, { recursive: true, force: true })
     rmSync(fakeState, { recursive: true, force: true })
+  }
+})
+
+
+function startMockModel(): Promise<{ server: Server; port: number }> {
+  return new Promise((resolve) => {
+    const server = createServer((req, res) => {
+      let body = ''
+      req.on('data', (chunk) => {
+        body += chunk
+      })
+      req.on('end', () => {
+        const parsed = JSON.parse(body || '{}') as { messages?: { role: string }[] }
+        const tools = (parsed.messages ?? []).filter((message) => message.role === 'tool').length
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        const send = (payload: unknown): void => {
+          res.write(`data: ${JSON.stringify(payload)}\n\n`)
+        }
+        if (tools === 0) {
+          send({ choices: [{ delta: { content: '先读取真实作品数据。' } }] })
+          send({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    { index: 0, id: 'call-analyze', type: 'function', function: { name: 'analyze_performance', arguments: '{"limit":5}' } }
+                  ]
+                }
+              }
+            ]
+          })
+        } else if (tools === 1) {
+          send({ choices: [{ delta: { content: '保存一条选题。' } }] })
+          send({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call-save',
+                      type: 'function',
+                      function: {
+                        name: 'save_content_item',
+                        arguments: JSON.stringify({ kind: 'topic', title: 'E2E Agent 选题', body: '来自真实作品数据的选题。', status: 'draft' })
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+        } else {
+          send({
+            choices: [{ delta: { content: '分析完成，选题已保存到创作中心。' } }],
+            usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18 }
+          })
+        }
+        res.write('data: [DONE]\n\n')
+        res.end()
+      })
+    })
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      resolve({ server, port: typeof address === 'object' && address ? address.port : 0 })
+    })
+  })
+}
+
+test('Agent 多步骤工具调用并把结果保存到创作中心', async () => {
+  const model = await startMockModel()
+  const running = await launch({ FAKE_LOGIN_STATUS: 'success', FAKE_WRAP: '1' })
+  const { app, page, errors, userData } = running
+  try {
+    await login(page)
+    const workspace = await page.evaluate(async () => {
+      const result = await window.wb.app.bootstrap()
+      return result.ok ? result.data.workspace.id : ''
+    })
+    const imageDir = join(userData, 'workspaces', workspace, 'media')
+    mkdirSync(imageDir, { recursive: true })
+    const imagePath = join(imageDir, `agent-${Date.now()}.png`)
+    writeFileSync(
+      imagePath,
+      Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000002000154a24f6c0000000049454e44ae426082', 'hex')
+    )
+    const attachment = await page.evaluate(async (path) => {
+      const result = await window.wb.media.inspect({ path, kind: 'image' })
+      return result.ok ? { path: result.data.path, name: result.data.name, kind: 'image' as const } : null
+    }, imagePath)
+    expect(attachment).not.toBeNull()
+    const saved = await page.evaluate(
+      async (port) =>
+        window.wb.chat.saveModel({
+          provider: 'custom',
+          label: 'E2E Mock',
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          model: 'mock-1',
+          apiKey: 'sk-e2e',
+          isDefault: true,
+          tools: true
+        }),
+      model.port
+    )
+    expect(saved.ok).toBe(true)
+
+    const sent = await page.evaluate(
+      async (attachmentInput) =>
+        window.wb.chat.send({
+          text: '分析最近作品并保存一个选题',
+          ...(attachmentInput ? { attachments: [attachmentInput] } : {})
+        }),
+      attachment
+    )
+    expect(sent.ok).toBe(true)
+    if (!sent.ok) return
+
+    let detail: AgentThreadDetail | null = null
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const result = await page.evaluate(async (threadId) => {
+        const data = await window.wb.chat.thread({ threadId })
+        return data.ok ? data.data : null
+      }, sent.data.threadId)
+      detail = result as AgentThreadDetail | null
+      const last = detail?.messages.at(-1)
+      if (last?.role === 'assistant' && last.content.includes('选题已保存')) break
+      await page.waitForTimeout(300)
+    }
+    const userMessage = detail?.messages.find((message) => message.role === 'user')
+    expect(userMessage?.attachments?.[0]?.name).toBe(attachment?.name)
+    const toolNames = detail?.messages.flatMap((message) => message.toolCalls ?? []).map((call) => `${call.name}:${call.status}`) ?? []
+    expect(toolNames).toEqual(['analyze_performance:succeeded', 'save_content_item:succeeded'])
+    expect(detail?.runs[0]?.totalTokens ?? 0).toBeGreaterThan(0)
+    const content = await page.evaluate(async () => {
+      const result = await window.wb.content.list({ kind: 'topic' })
+      return result.ok ? result.data : []
+    })
+    expect(content.some((item) => item.title === 'E2E Agent 选题' && item.source === 'agent')).toBe(true)
+    expect(errors).toEqual([])
+  } finally {
+    await app.close()
+    await new Promise<void>((resolve) => model.server.close(() => resolve()))
+  }
+})
+
+
+test('重启后恢复账号、模型、草稿与会话', async () => {
+  const first = await launch({ FAKE_LOGIN_STATUS: 'success', FAKE_WRAP: '1' })
+  let savedThread = ''
+  try {
+    await login(first.page)
+    const model = await first.page.evaluate(async () =>
+      window.wb.chat.saveModel({
+        provider: 'custom',
+        label: 'Persist Mock',
+        baseUrl: 'http://127.0.0.1:9/v1',
+        model: 'mock',
+        apiKey: 'sk-persist',
+        isDefault: true,
+        tools: true
+      })
+    )
+    expect(model.ok).toBe(true)
+    const draft = await first.page.evaluate(async () =>
+      window.wb.content.save({ kind: 'draft', title: '重启保留草稿', body: '正文' })
+    )
+    expect(draft.ok).toBe(true)
+    const thread = await first.page.evaluate(async () => {
+      const result = await window.wb.chat.threads()
+      return result.ok ? result.data.threads[0]?.id ?? '' : ''
+    })
+    savedThread = thread
+  } finally {
+    await first.app.close()
+  }
+
+  const second = await launch({ FAKE_LOGIN_STATUS: 'success', FAKE_WRAP: '1' }, {
+    userData: first.userData,
+    fakeState: first.fakeState
+  })
+  try {
+    await second.page.waitForTimeout(2500)
+    const state = await second.page.evaluate(async () => {
+      const bootstrap = await window.wb.app.bootstrap()
+      const contents = await window.wb.content.list({ kind: 'draft' })
+      const models = await window.wb.chat.models()
+      return {
+        accounts: bootstrap.ok ? bootstrap.data.accounts.length : 0,
+        loggedIn: bootstrap.ok ? Boolean(bootstrap.data.accounts[0]?.loggedIn) : false,
+        draft: contents.ok ? contents.data.some((item) => item.title === '重启保留草稿') : false,
+        model: models.ok ? models.data.models.some((item) => item.label === 'Persist Mock') : false,
+        dbVersion: bootstrap.ok ? bootstrap.data.dbVersion : 0
+      }
+    })
+    expect(state.loggedIn).toBe(true)
+    expect(state.draft).toBe(true)
+    expect(state.model).toBe(true)
+    expect(state.dbVersion).toBeGreaterThanOrEqual(3)
+    if (savedThread) {
+      const detail = await second.page.evaluate(async (threadId) => {
+        const result = await window.wb.chat.thread({ threadId })
+        return result.ok
+      }, savedThread)
+      expect(detail).toBe(true)
+    }
+  } finally {
+    await second.app.close()
   }
 })

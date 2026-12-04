@@ -237,5 +237,164 @@ CREATE TABLE IF NOT EXISTS setting (
   value_json TEXT NOT NULL
 );
 `
+  },
+  {
+    version: 2,
+    name: 'agent_and_sync',
+    sql: `
+ALTER TABLE account ADD COLUMN unique_id TEXT;
+ALTER TABLE account ADD COLUMN signature TEXT;
+ALTER TABLE account ADD COLUMN follower_count INTEGER;
+ALTER TABLE account ADD COLUMN following_count INTEGER;
+ALTER TABLE account ADD COLUMN total_favorited INTEGER;
+ALTER TABLE account ADD COLUMN aweme_count INTEGER;
+ALTER TABLE account ADD COLUMN synced_at INTEGER;
+
+CREATE TABLE IF NOT EXISTS video (
+  account_id TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+  video_id TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  description TEXT,
+  caption TEXT,
+  cover_url TEXT,
+  share_url TEXT,
+  create_time INTEGER,
+  duration_ms INTEGER,
+  media_type TEXT NOT NULL DEFAULT 'unknown',
+  digg_count INTEGER NOT NULL DEFAULT 0,
+  comment_count INTEGER NOT NULL DEFAULT 0,
+  share_count INTEGER NOT NULL DEFAULT 0,
+  collect_count INTEGER,
+  play_count INTEGER,
+  is_private INTEGER,
+  author_name TEXT,
+  raw_json TEXT,
+  synced_at INTEGER NOT NULL,
+  PRIMARY KEY (account_id, video_id)
+);
+CREATE INDEX IF NOT EXISTS ix_video_time ON video(account_id, create_time DESC);
+
+CREATE TABLE IF NOT EXISTS video_sync_state (
+  account_id TEXT PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
+  state TEXT NOT NULL DEFAULT 'idle',
+  last_synced_at INTEGER,
+  last_error TEXT,
+  remote_video_count INTEGER,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_thread (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  account_id TEXT,
+  title TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_agent_thread ON agent_thread(workspace_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS agent_message (
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL REFERENCES agent_thread(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  tool_calls_json TEXT,
+  tool_call_id TEXT,
+  tool_name TEXT,
+  status TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_agent_message_seq ON agent_message(thread_id, seq);
+
+CREATE TABLE IF NOT EXISTS agent_run (
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL REFERENCES agent_thread(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  error TEXT,
+  provider TEXT,
+  model TEXT,
+  steps INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_agent_run_thread ON agent_run(thread_id, started_at DESC);
+
+CREATE TABLE IF NOT EXISTS content_item (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  account_id TEXT,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'idea',
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_content_kind ON content_item(workspace_id, kind, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS memory_item (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  account_id TEXT,
+  kind TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'general',
+  content TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'user',
+  confidence REAL NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_memory_account ON memory_item(account_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS model_config (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  label TEXT NOT NULL,
+  base_url TEXT NOT NULL,
+  model TEXT NOT NULL,
+  key_cipher TEXT,
+  key_hint TEXT,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  tools INTEGER NOT NULL DEFAULT 1,
+  last_test_at INTEGER,
+  last_test_ok INTEGER,
+  last_test_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_model_workspace ON model_config(workspace_id, is_default DESC);
+
+CREATE TABLE IF NOT EXISTS automation_task (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  account_id TEXT,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  interval_minutes INTEGER NOT NULL,
+  prompt TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at INTEGER,
+  next_run_at INTEGER,
+  last_status TEXT,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_automation_next ON automation_task(enabled, next_run_at);
+`
+  },
+  {
+    version: 3,
+    name: 'agent_usage',
+    sql: `
+ALTER TABLE agent_run ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_run ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_run ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_message ADD COLUMN attachments_json TEXT;
+`
   }
 ]

@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
 import { api, call } from '@/lib/wb'
@@ -34,6 +34,7 @@ export function PublishPage() {
   const bootstrap = useBootstrap()
   const dashboard = useDashboard()
   const navigate = useNavigate()
+  const [params] = useSearchParams()
   const setLoginOpen = useUi((state) => state.setLoginDialogOpen)
   const { toast } = useToast()
 
@@ -41,7 +42,7 @@ export function PublishPage() {
   const [coverMode, setCoverMode] = React.useState<'frame' | 'custom' | 'timestamp'>('frame')
   const [cover, setCover] = React.useState<MediaInfo | null>(null)
   const [coverTsp, setCoverTsp] = React.useState('')
-  const [text, setText] = React.useState('')
+  const [text, setText] = React.useState(() => (params.get('text') ?? '').slice(0, MAX_TEXT))
   const [privateStatus, setPrivateStatus] = React.useState<0 | 1 | 2>(0)
   const [downloadType, setDownloadType] = React.useState<0 | 1>(0)
   const [advanced, setAdvanced] = React.useState(false)

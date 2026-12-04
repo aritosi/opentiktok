@@ -132,3 +132,32 @@
 - 真实分身创建、音色生成、模板下载与部署。
 - Windows / Linux 实机、签名、公证、自动更新与安装包体积。
 - 冷启动、内存、千行滚动帧率等性能预算未做严谨测量。
+
+## 1.2 Agent Native 验证（2026-12-04）
+
+| 检查 | 命令 | 结果 |
+| --- | --- | --- |
+| 类型检查 | `pnpm typecheck` | 通过 |
+| Lint | `pnpm lint` | 通过（oxlint `--deny-warnings` + tsc） |
+| 单元 / 集成 | `pnpm test` | 6 文件，38 通过，1 网络用例跳过 |
+| Electron E2E | `pnpm test:e2e` | 6 个场景全部通过 |
+| 真实 CLI | `douyin-open-cli 1.0.6` | `auth status`、`user profile`、`video list`、`video get`、`comment list` 实测成功 |
+
+新增 E2E：
+
+- Agent 两步工具调用：`analyze_performance` → `save_content_item`，工具状态均为 succeeded，选题写入创作中心且 `source=agent`。
+- 重启恢复：账号登录态、模型配置（安全存储密文）、草稿、会话在第二次启动后仍可读取，DB 版本 ≥ 3。
+- 既有发布/评论/超时对账/分身/自建分身链路保持通过。
+
+真实账号同步实测（复制的用户数据目录，不修改原库）：
+
+- 账号：`muon（AGI版）`，粉丝 1,026，关注 58，获赞 35,946，远端作品 94。
+- 登录态：`logged_in=true`，`credential_status=valid`。
+- 同步作品：6 条（`AwemeList` + `ItemIds` + `video get` 补全），含图文作品标题、封面、点赞/评论/分享/收藏、分享链接。
+- 刷新由首页按钮触发，完成后 `video_sync_state.last_synced_at` 更新；页面先渲染 SQLite 镜像。
+
+已知限制：
+
+- `video list` 当前只返回最近 6 个作品 ID，账号作品总数为 94。应用只展示接口实际返回的数据，不做绕过。
+- 评论区在该账号返回 0 条；解析器支持 `comments` / `comment_info` / PascalCase 字段，待有评论的账号复核。
+- 真实发布、公开回复、扫码登录仍需目标账号人工确认；本轮未执行真实写入。

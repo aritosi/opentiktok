@@ -243,7 +243,7 @@ export function AvatarPage() {
   if (!loggedIn) {
     return (
       <div>
-        <PageHeader title='AI 分身' description='创建、人设、音色与场景管理。' />
+        <PageHeader title='抖音分身' description='创建、人设、音色与场景管理。' />
         <Card>
           <EmptyState
             icon={Icons.lock}
@@ -265,7 +265,7 @@ export function AvatarPage() {
   return (
     <div className='space-y-5'>
       <PageHeader
-        title='AI 分身'
+        title='抖音分身'
         actions={
           <>
             <Button variant='secondary' onClick={() => navigate('/avatar/code')}>
