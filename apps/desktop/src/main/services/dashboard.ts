@@ -5,7 +5,7 @@ import { buildFollowerCount } from '../../shared/commands'
 import type { Repos } from '../db/repositories'
 import type { CliGateway } from '../cli/gateway'
 import type { CliService } from '../cli/service'
-import { asNumber, asRecord, pick } from '../cli/mappers'
+import { asNumber, asRecord, pickDeep } from '../cli/mappers'
 import type { AuthService } from './auth'
 
 export class DashboardService {
@@ -20,6 +20,7 @@ export class DashboardService {
   ) {}
 
   async get(): Promise<DashboardData> {
+    await this.deps.cli.ensureReady()
     const workspaceId = this.deps.workspaceId()
     const account = this.deps.repos.accounts.findActive(workspaceId)
     const jobs = this.deps.repos.jobs.list({ workspaceId, limit: 200 }, () => null)
@@ -66,7 +67,7 @@ export class DashboardService {
           accountId: account.id,
           authDir: account.authDir
         })
-        const value = pick(asRecord(run.envelope.data), ['follower_count', 'followerCount', 'count'])
+        const value = pickDeep(asRecord(run.envelope.data), ['follower_count', 'followerCount', 'count'])
         followerCount = asNumber(value)
         if (followerCount === null) followerError = '返回中缺少粉丝数字段'
       } catch (error) {

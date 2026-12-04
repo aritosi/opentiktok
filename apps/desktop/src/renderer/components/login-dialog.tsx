@@ -12,6 +12,7 @@ interface SessionState {
   qr: string | null
   message: string | null
   expiresAt: number
+  retryAfterMs: number
 }
 
 export function LoginDialog() {
@@ -21,10 +22,11 @@ export function LoginDialog() {
   const [session, setSession] = React.useState<SessionState | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [starting, setStarting] = React.useState(false)
+  const [slow, setSlow] = React.useState(false)
   const [checking, setChecking] = React.useState(false)
-  const [remaining, setRemaining] = React.useState(180)
+  const [remaining, setRemaining] = React.useState(0)
   const sessionRef = React.useRef<SessionState | null>(null)
-  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const busyRef = React.useRef(false)
   const checkRef = React.useRef<() => void>(() => undefined)
 
@@ -37,7 +39,11 @@ export function LoginDialog() {
 
   const check = React.useCallback(async () => {
     const current = sessionRef.current
-    if (!current || busyRef.current) return
+    if (!current || busyRef.current || current.status !== 'pending') return
+    if (current.expiresAt <= Date.now()) {
+      setSession((prev) => (prev ? { ...prev, status: 'expired' } : prev))
+      return
+    }
     busyRef.current = true
     setChecking(true)
     try {
@@ -46,7 +52,17 @@ export function LoginDialog() {
         finish()
         return
       }
-      setSession((prev) => (prev ? { ...prev, status: 'pending', message: result.message } : prev))
+      setSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: 'pending',
+              message: result.message,
+              expiresAt: result.expiresAt,
+              retryAfterMs: result.retryAfterMs || prev.retryAfterMs
+            }
+          : prev
+      )
       setError(null)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
@@ -60,113 +76,150 @@ export function LoginDialog() {
     void check()
   }
 
-  React.useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    setSession(null)
-    setError(null)
-    setStarting(true)
-    busyRef.current = false
-    void (async () => {
+  const start = React.useCallback(
+    async (cancelled: () => boolean) => {
+      setSession(null)
+      setError(null)
+      setStarting(true)
+      setSlow(false)
+      busyRef.current = false
       try {
         const result = await call(api.auth.begin({}))
-        if (cancelled) return
+        if (cancelled()) return
         if (result.status === 'logged_in') {
           finish()
           return
         }
         setSession({
           sessionId: result.sessionId,
-          status: result.status,
+          status: 'pending',
           qr: result.qrImageDataUrl,
           message: result.message,
-          expiresAt: result.expiresAt
+          expiresAt: result.expiresAt,
+          retryAfterMs: result.retryAfterMs || 3000
         })
       } catch (caught) {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught))
+        if (!cancelled()) setError(caught instanceof Error ? caught.message : String(caught))
       } finally {
-        if (!cancelled) setStarting(false)
+        if (!cancelled()) setStarting(false)
       }
-    })()
+    },
+    [finish]
+  )
+
+  React.useEffect(() => {
+    if (!starting) return
+    const timer = setTimeout(() => setSlow(true), 3000)
+    return () => clearTimeout(timer)
+  }, [starting])
+
+  React.useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void start(() => cancelled)
     return () => {
       cancelled = true
       const current = sessionRef.current
       if (current) void api.auth.cancel({ sessionId: current.sessionId })
-      if (timerRef.current) clearTimeout(timerRef.current)
+      clearTimeout(timerRef.current)
     }
-  }, [open, finish])
+  }, [open, start])
 
   React.useEffect(() => {
-    if (!open || !session || session.status !== 'pending') return
-    setRemaining(Math.max(0, Math.round((session.expiresAt - Date.now()) / 1000)))
-    const tick = setInterval(() => {
-      setRemaining(Math.max(0, Math.round((session.expiresAt - Date.now()) / 1000)))
-    }, 1000)
-    return () => clearInterval(tick)
+    if (!open || !session) return
+    const tick = (): void => {
+      const left = Math.max(0, Math.round((session.expiresAt - Date.now()) / 1000))
+      setRemaining(left)
+      if (left === 0 && session.status === 'pending') {
+        setSession((prev) => (prev ? { ...prev, status: 'expired' } : prev))
+      }
+    }
+    tick()
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
   }, [open, session])
 
   React.useEffect(() => {
     if (!open || !session || session.status !== 'pending') return
     const poll = (): void => {
       checkRef.current()
-      timerRef.current = setTimeout(poll, 3000)
+      timerRef.current = setTimeout(poll, Math.max(1000, session.retryAfterMs))
     }
-    timerRef.current = setTimeout(poll, 3000)
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-    }
+    timerRef.current = setTimeout(poll, Math.max(1000, session.retryAfterMs))
+    return () => clearTimeout(timerRef.current)
   }, [open, session])
+
+  const restart = async (): Promise<void> => {
+    const current = sessionRef.current
+    if (current) await api.auth.cancel({ sessionId: current.sessionId }).catch(() => undefined)
+    await start(() => false)
+  }
+
+  const expired = session?.status === 'expired'
 
   return (
     <Modal
       open={open}
       onOpenChange={(next) => setOpen(next)}
-      title='登录抖音账号'
-      description='请使用抖音「扫一扫」扫描二维码。扫码只在当前窗口展示，关闭对话框即停止轮询。'
-      width='max-w-[460px]'
+      title={expired ? '二维码已过期' : '连接抖音账号'}
+      description='用抖音 App 扫一扫。二维码只显示在当前窗口，关闭即停止检查。'
+      width='max-w-[440px]'
       footer={
         <>
           <Button variant='ghost' onClick={() => setOpen(false)}>
-            关闭
+            取消
           </Button>
-          <Button variant='primary' onClick={() => void check()} isLoading={checking} disabled={!session}>
-            我已扫码
-          </Button>
+          {expired ? (
+            <Button variant='primary' onClick={() => void restart()}>
+              刷新二维码
+            </Button>
+          ) : (
+            <Button variant='primary' onClick={() => void check()} isLoading={checking} disabled={!session}>
+              我已扫码
+            </Button>
+          )}
         </>
       }
     >
       <div className='space-y-4'>
         {starting ? (
-          <div className='flex h-56 items-center justify-center rounded-[10px] border border-line bg-surface-2'>
-            <div className='flex items-center gap-2 text-[12px] text-muted'>
-              <Icons.spinner className='size-4 wb-spin' /> 正在生成二维码…
-            </div>
+          <div className='flex h-[264px] flex-col items-center justify-center gap-3 rounded-[14px] border border-line bg-surface-2'>
+            <Icons.spinner className='size-5 wb-spin text-muted' />
+            <p className='text-[12px] text-muted'>{slow ? '正在联系抖音，请稍候…' : '正在生成二维码…'}</p>
           </div>
         ) : error ? (
-          <Alert tone='danger' title='无法发起登录'>
-            {error}
+          <Alert tone='danger' title='暂时无法开始连接'>
+            <p>{error}</p>
+            <Button size='sm' variant='secondary' className='mt-2' onClick={() => void restart()}>
+              重试
+            </Button>
           </Alert>
         ) : session?.qr ? (
-          <div className='flex flex-col items-center rounded-[10px] border border-line bg-white px-4 py-5'>
-            <img src={session.qr} alt='抖音登录二维码' className='size-[220px] rounded-[6px]' />
-            <p className='mt-3 text-[12px] text-muted'>二维码约 3 分钟内有效</p>
+          <div className='relative flex flex-col items-center rounded-[16px] border border-line bg-white px-5 py-6 shadow-[0_1px_0_rgba(0,0,0,0.02)]'>
+            <div className='rounded-[10px] bg-white p-1'>
+              <img src={session.qr} alt='抖音登录二维码' className='size-[220px] rounded-[6px]' />
+            </div>
+            <p className='mt-3 text-[12px] text-[#6b7078]'>
+              {expired ? '二维码已失效，请刷新后重试' : '打开抖音 App，点击右上角「扫一扫」'}
+            </p>
           </div>
         ) : (
-          <div className='flex h-56 flex-col items-center justify-center gap-2 rounded-[10px] border border-line bg-surface-2 text-muted'>
+          <div className='flex h-[264px] flex-col items-center justify-center gap-2 rounded-[14px] border border-line bg-surface-2 text-muted'>
             <Icons.shield className='size-6' />
-            <p className='text-[12px]'>二维码准备中，或当前环境不支持展示</p>
+            <p className='text-[12px]'>二维码准备中…</p>
           </div>
         )}
 
-        <div className='rounded-[10px] border border-line bg-surface-2 px-3.5 py-3 text-[12px] leading-5 text-muted'>
-          <p>1. 打开抖音 App，点击右上角「扫一扫」。</p>
+        <div className='space-y-1.5 rounded-[10px] border border-line bg-surface-2 px-3.5 py-3 text-[12px] leading-5 text-muted'>
+          <p>1. 打开抖音，点击右上角「扫一扫」。</p>
           <p>2. 扫描后回到这里，点击「我已扫码」。</p>
-          <p>3. 登录态由官方 CLI 保存在本机，工作台不读取、不导出 token。</p>
+          <p>3. 登录凭据由官方组件保存在本机，工作台不读取、不上传。</p>
         </div>
+
         {session?.status === 'pending' ? (
           <div className='flex items-center justify-between text-[11px] text-faint'>
-            <span>剩余 {Math.max(0, remaining)} 秒</span>
-            <span>{checking ? '正在检查扫码结果…' : '每 3 秒检查一次'}</span>
+            <span>二维码剩余 {Math.max(0, remaining)} 秒</span>
+            <span>{checking ? '正在检查…' : '扫码后会自动继续'}</span>
           </div>
         ) : null}
         {session?.message ? <p className='text-[12px] text-warn'>{session.message}</p> : null}

@@ -1,8 +1,9 @@
 import * as React from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query'
+
+import { api, qk } from '@/lib/wb'
 
 import { ToastProvider } from '@/components/ui'
-import { api } from '@/lib/wb'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -60,7 +61,21 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <CliStatusBridge />
       <ToastProvider>{children}</ToastProvider>
     </QueryClientProvider>
   )
+}
+
+function CliStatusBridge() {
+  const queryClient = useQueryClient()
+  React.useEffect(() => {
+    return api.cli.onStatusChange((status) => {
+      queryClient.setQueryData(qk.bootstrap, (previous: unknown) => {
+        if (!previous || typeof previous !== 'object') return previous
+        return { ...(previous as Record<string, unknown>), cli: status }
+      })
+    })
+  }, [queryClient])
+  return null
 }

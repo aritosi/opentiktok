@@ -114,7 +114,7 @@ export function registerIpc(
 
   // ---- app ----
   handle(IPC.appBootstrap, async () => {
-    await ctx.cli.initialize()
+    void ctx.cli.initialize()
     const workspace = ctx.repos.workspaces.get(ctx.workspaceId()) ?? ctx.repos.workspaces.ensureDefault()
     const settings = ctx.settings.get()
     return {
@@ -151,27 +151,100 @@ export function registerIpc(
     return ctx.cli.reprobe(path)
   })
   handle(IPC.cliUpdateCheck, async () => {
-    ctx.cli.assertWritable()
-    const run = await ctx.gateway.run(buildSelfUpdateCheck(), {
-      bin: ctx.cli.bin(),
-      timeoutMs: 15_000
-    })
-    const data = asRecord(run.envelope.data)
-    const current = asText(pick(data, ['current_version', 'current'])) ?? ctx.cli.current().version
-    const latest = asText(pick(data, ['latest_version', 'latest']))
+    const current = ctx.cli.current().version
+    let latest: string | null = null
+    let note = ''
+    try {
+      latest = await ctx.installer.latestVersion()
+    } catch (error) {
+      note = error instanceof Error ? error.message : String(error)
+    }
+    if (!latest && ctx.cli.current().found && !ctx.cli.current().demo) {
+      try {
+        const run = await ctx.gateway.run(buildSelfUpdateCheck(), {
+          bin: ctx.cli.bin(),
+          timeoutMs: 15_000
+        })
+        const data = asRecord(run.envelope.data)
+        latest = asText(pick(data, ['latest_version', 'latest']))
+      } catch {
+        // 保留上面的 note
+      }
+    }
     ctx.cli.setLatestVersion(latest)
     return {
       current,
       latest,
-      updateAvailable: Boolean(current && latest && current !== latest),
-      note: process.platform === 'win32' ? 'Windows 需要按官方指引手动更新 CLI' : ''
+      updateAvailable: Boolean(current && latest && ctx.cli.current().source !== 'demo' && current !== latest),
+      note
     }
+  })
+  handle(IPC.cliInstall, async () => {
+    requireContestable()
+    const state = await ctx.installer.install()
+    getWindow()?.webContents.send('wb:cli:install-progress', {
+      stage: 'probe',
+      message: '正在检测能力…',
+      percent: null,
+      version: state.version,
+      error: null
+    })
+    const status = await ctx.cli.reprobe()
+    getWindow()?.webContents.send('wb:cli:install-progress', {
+      stage: 'done',
+      message: '连接组件已准备好',
+      percent: 100,
+      version: state.version,
+      error: null
+    })
+    ctx.repos.audit.append({
+      workspaceId: ctx.workspaceId(),
+      accountId: null,
+      actor: ctx.auth.actor(),
+      action: 'cli.install',
+      target: `managed:${state.version}`,
+      requestHash: null,
+      result: 'verified',
+      detail: { version: state.version, path: state.path }
+    })
+    return status
   })
   handle(IPC.cliUpdate, async () => {
     if (process.platform === 'win32') {
       throw new AppError('PRECONDITION_FAILED', 'Windows 不支持 CLI 自更新，请按设置页指引手动更新')
     }
     requireContestable()
+    const managed = Boolean(ctx.installer.managedPath()) || ctx.cli.current().source === 'managed' || !ctx.cli.current().found
+    if (managed) {
+      try {
+        const state = await ctx.installer.install()
+        const status = await ctx.cli.reprobe()
+        ctx.repos.audit.append({
+          workspaceId: ctx.workspaceId(),
+          accountId: null,
+          actor: ctx.auth.actor(),
+          action: 'cli.update',
+          target: 'managed',
+          requestHash: null,
+          result: 'verified',
+          detail: { version: state.version }
+        })
+        return { status: 'succeeded' as JobStatus, version: status.version, message: '连接组件已更新并重新检测' }
+      } catch (error) {
+        const appError = error instanceof AppError ? error : new AppError('INTERNAL', String(error))
+        ctx.repos.audit.append({
+          workspaceId: ctx.workspaceId(),
+          accountId: null,
+          actor: ctx.auth.actor(),
+          action: 'cli.update',
+          target: 'managed',
+          requestHash: null,
+          result: 'failed',
+          detail: { code: appError.code, message: appError.message }
+        })
+        throw appError
+      }
+    }
     ctx.cli.assertWritable()
     try {
       const run = await ctx.gateway.run(buildSelfUpdate(), {

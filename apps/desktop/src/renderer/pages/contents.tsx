@@ -16,14 +16,16 @@ import {
   CopyButton,
   CoverPlaceholder,
   EmptyState,
-  Modal,
   PageHeader,
+  PageSkeleton,
   Skeleton,
   Tabs,
   TabPanel,
   useToast
 } from '@/components/ui'
 import { Icons } from '@/components/icons'
+import { Inspector } from '@/components/inspector'
+import { RowMenu } from '@/components/menu'
 import { cn, formatCount, formatDate, formatDuration } from '@/lib/utils'
 
 const TAB_ITEMS = [
@@ -94,11 +96,22 @@ export function ContentsPage() {
     }
   }
 
+  if (dashboard.isLoading) return <PageSkeleton />
+
+  if (dashboard.isError) {
+    return (
+      <Alert tone='danger' title='无法读取账号状态'>
+        <Button size='sm' variant='secondary' className='mt-2' onClick={() => void dashboard.refetch()}>
+          重试
+        </Button>
+      </Alert>
+    )
+  }
+
   return (
     <div className='space-y-5'>
       <PageHeader
-        title='作品与关系'
-        description='作品按时间分页；喜欢、收藏、互关与关注分别处理时间单位与游标。作品 ID 全程按字符串处理。'
+        title='作品'
         actions={
           <Button
             variant='secondary'
@@ -119,7 +132,7 @@ export function ContentsPage() {
           <EmptyState
             icon={Icons.lock}
             title='需要登录后查看'
-            description='作品与关系数据只从官方 CLI 读取，不在本地推断。'
+            description='作品与关系数据只从官方服务读取。'
             action={
               <Button variant='primary' onClick={() => setLoginOpen(true)}>
                 扫码登录
@@ -149,40 +162,22 @@ export function ContentsPage() {
               </Card>
             ) : works.data?.pages[0]?.items.length === 0 ? (
               <Card>
-                <EmptyState title='还没有作品' description='真实空列表不会被判定为未登录。' />
+                <EmptyState title='还没有作品' />
               </Card>
             ) : (
               <Card>
                 <div className='divide-y divide-line'>
                   {works.data?.pages.flatMap((page) => page.items).map((video) => (
-                    <button
+                    <ContentRow
                       key={video.videoId}
-                      type='button'
-                      onClick={() => setSelected(video)}
-                      className='flex w-full items-center gap-4 px-5 py-3.5 text-left transition-colors hover:bg-surface-2/60'
-                    >
-                      <CoverPlaceholder className='h-16 w-28 shrink-0' />
-                      <div className='min-w-0 flex-1'>
-                        <p className='truncate text-[13px] font-medium text-text'>{video.title || '（无标题）'}</p>
-                        <div className='mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-faint'>
-                          <span>{formatDate(video.createTime)}</span>
-                          <span className='inline-flex items-center gap-1'>
-                            <Icons.heart className='size-3' /> {formatCount(video.stats.digg)}
-                          </span>
-                          <span className='inline-flex items-center gap-1'>
-                            <Icons.comment className='size-3' /> {formatCount(video.stats.comment)}
-                          </span>
-                          <span className='inline-flex items-center gap-1'>
-                            <Icons.upload className='size-3' /> {formatCount(video.stats.share)}
-                          </span>
-                          <span className='font-mono'>…{video.videoId.slice(-8)}</span>
-                        </div>
-                      </div>
-                      <div className='flex shrink-0 items-center gap-1'>
-                        <CopyButton value={video.videoId} label='复制作品 ID' />
-                        <Icons.chevronRight className='size-3.5 text-faint' />
-                      </div>
-                    </button>
+                      video={video}
+                      onOpen={() => setSelected(video)}
+                      onComments={() => navigate(`/comments?videoId=${video.videoId}`)}
+                      onCopy={async () => {
+                        await navigator.clipboard.writeText(video.videoId)
+                        toast({ title: '作品 ID 已复制', tone: 'success' })
+                      }}
+                    />
                   ))}
                 </div>
                 {works.hasNextPage ? (
@@ -224,7 +219,7 @@ export function ContentsPage() {
                     description={relation.data?.pages[0]?.unitNote}
                   />
                   {relation.data && relation.data.pages.every((page) => (kind === 'likes' || kind === 'favorites' ? page.videos.length === 0 : page.users.length === 0)) ? (
-                    <EmptyState title='列表为空' description='空列表是有效结果，不代表未登录。' />
+                    <EmptyState title='列表为空' />
                   ) : (
                     <div className='divide-y divide-line'>
                       {kind === 'likes' || kind === 'favorites'
@@ -271,11 +266,6 @@ export function ContentsPage() {
                         加载更多
                       </Button>
                     </div>
-                  ) : null}
-                  {kind === 'following' ? (
-                    <Alert tone='neutral' className='m-4'>
-                      关注列表按服务端原始索引配对时间，不重新排序。CLI 未提供关注/取关写入命令。
-                    </Alert>
                   ) : null}
                 </Card>
               )}
@@ -324,6 +314,59 @@ export function ContentsPage() {
   )
 }
 
+function ContentRow({
+  video,
+  onOpen,
+  onComments,
+  onCopy
+}: {
+  video: VideoSummary
+  onOpen: () => void
+  onComments: () => void
+  onCopy: () => Promise<void>
+}) {
+  const [menuOpen, setMenuOpen] = React.useState(false)
+  return (
+    <div
+      className='wb-list-row flex items-center pr-2 transition-colors hover:bg-surface-2/60'
+      onContextMenu={(event) => {
+        event.preventDefault()
+        setMenuOpen(true)
+      }}
+    >
+      <button type='button' onClick={onOpen} className='flex min-w-0 flex-1 items-center gap-4 px-5 py-3.5 text-left'>
+        <CoverPlaceholder className='h-16 w-28 shrink-0' />
+        <div className='min-w-0 flex-1'>
+          <p className='truncate text-[13px] font-medium text-text'>{video.title || '（无标题）'}</p>
+          <div className='mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-faint'>
+            <span>{formatDate(video.createTime)}</span>
+            <span className='inline-flex items-center gap-1'>
+              <Icons.heart className='size-3' /> {formatCount(video.stats.digg)}
+            </span>
+            <span className='inline-flex items-center gap-1'>
+              <Icons.comment className='size-3' /> {formatCount(video.stats.comment)}
+            </span>
+            <span className='inline-flex items-center gap-1'>
+              <Icons.upload className='size-3' /> {formatCount(video.stats.share)}
+            </span>
+            <span className='font-mono'>…{video.videoId.slice(-8)}</span>
+          </div>
+        </div>
+      </button>
+      <RowMenu
+        label='作品操作'
+        open={menuOpen}
+        onOpenChange={setMenuOpen}
+        items={[
+          { label: '查看详情', icon: Icons.eye, onSelect: onOpen },
+          { label: '评论', icon: Icons.comment, onSelect: onComments },
+          { label: '复制作品 ID', icon: Icons.copy, separatorBefore: true, onSelect: () => void onCopy() }
+        ]}
+      />
+    </div>
+  )
+}
+
 function ListSkeleton() {
   return (
     <div className='divide-y divide-line'>
@@ -362,24 +405,20 @@ function VideoDetailModal({
   const item = detail.data?.[0] ?? video
 
   return (
-    <Modal
+    <Inspector
       open={Boolean(video)}
       onOpenChange={(next) => {
         if (!next) onClose()
       }}
       title='作品详情'
-      width='max-w-2xl'
+      description={item?.authorName ?? undefined}
+      width='w-[520px]'
       footer={
-        <>
-          <Button variant='ghost' onClick={onClose}>
-            关闭
+        video ? (
+          <Button variant='primary' onClick={() => onComments(video)}>
+            <Icons.comment className='size-3.5' /> 评论运营
           </Button>
-          {video ? (
-            <Button variant='primary' onClick={() => onComments(video)}>
-              <Icons.comment className='size-3.5' /> 评论运营
-            </Button>
-          ) : null}
-        </>
+        ) : null
       }
     >
       {item ? (
@@ -428,7 +467,7 @@ function VideoDetailModal({
           </p>
         </div>
       ) : null}
-    </Modal>
+    </Inspector>
   )
 }
 

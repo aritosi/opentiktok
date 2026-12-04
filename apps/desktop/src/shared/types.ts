@@ -43,6 +43,7 @@ export interface Account {
   nickname: string | null
   avatarUrl: string | null
   authDir: string | null
+  authMode: 'shared' | 'isolated' | 'system'
   loggedIn: boolean
   credentialStatus: string | null
   missingScopes: string[]
@@ -72,7 +73,15 @@ export interface UserProfile {
   followerCount: number | null
 }
 
-export type CliSource = 'settings' | 'env' | 'path' | 'default' | 'demo' | null
+export type CliSource = 'settings' | 'managed' | 'env' | 'path' | 'default' | 'demo' | null
+
+export interface CliInstallProgress {
+  stage: 'resolve' | 'download' | 'verify' | 'extract' | 'install' | 'probe' | 'done' | 'error'
+  message: string
+  percent: number | null
+  version: string | null
+  error: string | null
+}
 
 export interface CliCandidate {
   path: string
@@ -96,6 +105,7 @@ export interface CliStatus {
   missingCommands: string[]
   unadaptedCommands: string[]
   checkedAt: UnixMs
+  probeState: 'pending' | 'ready' | 'error'
   error: string | null
   candidates: CliCandidate[]
 }

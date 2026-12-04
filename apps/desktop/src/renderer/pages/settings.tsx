@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, call, qk } from '@/lib/wb'
 import { useBootstrap } from '@/app/hooks'
 import { useUi } from '@/app/store'
+import { t } from '@/i18n/zh-CN'
 import {
   Alert,
   Button,
@@ -15,6 +16,7 @@ import {
   Field,
   Input,
   PageHeader,
+  Segmented,
   Select,
   Switch,
   useToast
@@ -78,9 +80,18 @@ export function SettingsPage() {
 
   const applyTheme = async (theme: 'system' | 'light' | 'dark'): Promise<void> => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
-    const dark = theme === 'dark' || (theme === 'system' && media.matches)
-    document.documentElement.classList.toggle('dark', dark)
-    window.dispatchEvent(new CustomEvent('wb-theme', { detail: theme }))
+    const apply = (): void => {
+      const dark = theme === 'dark' || (theme === 'system' && media.matches)
+      document.documentElement.classList.toggle('dark', dark)
+      window.dispatchEvent(new CustomEvent('wb-theme', { detail: theme }))
+    }
+    const doc = document as Document & { startViewTransition?: (callback: () => void) => unknown }
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (doc.startViewTransition && !reduced) {
+      doc.startViewTransition(apply)
+    } else {
+      apply()
+    }
     await updateSettings({ theme }, 'theme')
   }
 
@@ -169,10 +180,9 @@ export function SettingsPage() {
     <div className='space-y-5'>
       <PageHeader
         title='设置'
-        description='依赖、账号、数据与版本分开管理。应用更新与 CLI 更新互不阻塞。'
         actions={
           <Button variant='secondary' onClick={() => navigate('/setup')}>
-            <Icons.terminal className='size-3.5' /> 初始化与诊断
+            <Icons.terminal className='size-3.5' /> 连接与诊断
           </Button>
         }
       />
@@ -185,8 +195,7 @@ export function SettingsPage() {
 
       <Card>
         <CardHeader
-          title='CLI'
-          description='抖音能力的唯一入口。只在用户确认后执行写入。'
+          title='连接'
           action={
             <div className='flex gap-2'>
               <Button
@@ -213,13 +222,43 @@ export function SettingsPage() {
         />
         <div className='grid gap-5 p-5 md:grid-cols-2'>
           <div className='space-y-2 text-[12px]'>
-            <Row label='路径' value={cli.path ?? '未找到'} mono />
+            <Row label='状态' value={cli.found ? (activeAccount?.loggedIn ? '已连接' : '已准备，等待登录') : '未准备'} />
             <Row label='版本' value={cli.version ?? '—'} />
-            <Row label='渠道' value={cli.source === 'demo' ? '演示 CLI' : cli.source ?? '—'} />
-            <Row label='协议' value={cli.schemaVersion ? `schema v${cli.schemaVersion}` : '未读取'} />
-            <Row label='命令指纹' value={cli.fingerprint ? cli.fingerprint.slice(0, 20) : '—'} mono />
-            <Row label='最后检测' value={formatDateTime(cli.checkedAt)} />
-            <Row label='写操作' value={cli.writesEnabled ? '允许' : cli.writeDisabledReason ?? '不允许'} />
+            <Row label='发布与回复' value={cli.writesEnabled ? '可用' : '不可用'} />
+            <details className='group rounded-[8px] border border-line bg-surface-2/60 px-3 py-2'>
+              <summary className='flex cursor-default list-none items-center justify-between text-[11.5px] text-muted'>
+                技术信息
+                <Icons.chevronDown className='size-3.5 transition-transform group-open:rotate-180' />
+              </summary>
+              <div className='mt-2 space-y-1.5 border-t border-line pt-2'>
+                <Row label='来源' value={cli.source ? t.cliSource[cli.source] ?? cli.source : '—'} />
+                <Row label='路径' value={cli.path ?? '未找到'} mono />
+                <Row label='协议' value={cli.schemaVersion ? `schema v${cli.schemaVersion}` : '未读取'} />
+                <Row label='指纹' value={cli.fingerprint ? cli.fingerprint.slice(0, 20) : '—'} mono />
+                <Row label='最后检测' value={formatDateTime(cli.checkedAt)} />
+                <div className='flex items-center justify-between pt-1'>
+                  <span className='text-faint'>本地请求节流</span>
+                  <Segmented
+                    value={settings.requestRatePerSecond}
+                    onChange={(next) => void updateSettings({ requestRatePerSecond: next }, 'rate')}
+                    ariaLabel='请求节流'
+                    size='sm'
+                    className='w-40'
+                    items={[1, 2, 3, 4, 5].map((rate) => ({ value: rate, label: String(rate) }))}
+                  />
+                </div>
+                {!data.isPackaged ? (
+                  <div className='flex items-center justify-between pt-1'>
+                    <span className='text-faint'>演示连接</span>
+                    <Switch
+                      checked={settings.demoMode}
+                      onChange={(checked) => void updateSettings({ demoMode: checked }, 'demo')}
+                      disabled={busy === 'demo'}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </details>
           </div>
           <div className='space-y-3'>
             {updateCheck ? (
@@ -230,7 +269,7 @@ export function SettingsPage() {
             ) : null}
             {isWindows ? (
               <div className='rounded-[8px] border border-line bg-surface-2 p-3'>
-                <p className='mb-1 text-[11px] font-medium text-muted'>Windows 需要手动更新 CLI</p>
+                <p className='mb-1 text-[11px] font-medium text-muted'>Windows 需要手动更新连接组件</p>
                 <pre className='overflow-x-auto whitespace-pre-wrap break-all font-mono text-[10px] leading-4 text-faint'>{WINDOWS_UPDATE}</pre>
                 <Button
                   size='sm'
@@ -246,11 +285,11 @@ export function SettingsPage() {
               </div>
             ) : (
               <Button size='sm' variant='secondary' onClick={() => setCliUpdateOpen(true)} isLoading={busy === 'cli-update'} disabled={!cli.found}>
-                升级 CLI（macOS / Linux）
+                更新连接组件
               </Button>
             )}
             <div className='rounded-[8px] border border-line bg-surface-2 px-3 py-2.5 text-[11px] leading-5 text-muted'>
-              升级期间不要执行写操作。当前版本 1.0.1 是能力基线；低于该版本将保持只读。
+              更新期间不要执行发布或回复。当前版本 {cli.version ?? '—'}。
             </div>
           </div>
         </div>
@@ -260,7 +299,6 @@ export function SettingsPage() {
         <Card>
           <CardHeader
             title='账号'
-            description="当前档案绑定当前 CLI 登录态。"
             action={
               <Button size='sm' variant='secondary' onClick={() => setAccountOpen(true)}>
                 管理账号
@@ -271,10 +309,10 @@ export function SettingsPage() {
             <Row label='当前' value={activeAccount ? activeAccount.nickname ?? activeAccount.label : '未创建'} />
             <Row label='open_id' value={activeAccount?.openIdMasked ?? '—'} mono />
             <Row label='档案数' value={String(data.accounts.length)} />
-            <Row label='登录态' value={activeAccount?.loggedIn ? '已登录' : '未登录'} />
-            <Row label='独立目录' value={activeAccount?.authDir ? '是' : '否'} />
+            <Row label='账号状态' value={activeAccount?.loggedIn ? '已登录' : '未登录'} />
+            <Row label='档案方式' value={activeAccount?.authMode === 'isolated' ? '独立' : activeAccount?.authMode === 'shared' ? '共用' : '系统'} />
             <p className='pt-1 text-[11px] leading-5 text-faint'>
-              工作台不读取 token；二维码只在当前窗口展示。退出登录会删除本机 CLI 登录态。
+              登录凭据只保存在本机，退出登录会清除当前账号的授权。
             </p>
           </div>
         </Card>
@@ -282,57 +320,15 @@ export function SettingsPage() {
         <Card>
           <CardHeader
             title='外观与操作'
-            description='克制、留白、跟随系统。'
           />
           <div className='space-y-4 p-5'>
             <div>
               <p className='mb-2 text-[12px] font-medium text-muted'>主题</p>
-              <div className='grid grid-cols-3 gap-2'>
-                {THEMES.map((item) => {
-                  const Icon = item.icon
-                  return (
-                    <button
-                      key={item.value}
-                      type='button'
-                      onClick={() => void applyTheme(item.value)}
-                      className={cn(
-                        'flex items-center justify-center gap-1.5 rounded-[8px] border py-2 text-[12px]',
-                        settings.theme === item.value ? 'border-accent bg-accent-soft text-accent-text' : 'border-line text-muted'
-                      )}
-                    >
-                      <Icon className='size-3.5' /> {item.label}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-            <div className='flex items-center justify-between'>
-              <div>
-                <p className='text-[12px] font-medium text-text'>本地请求节流</p>
-                <p className='text-[11px] text-faint'>每账号默认 2 req/s，范围 1–5</p>
-              </div>
-              <Select
-                value={String(settings.requestRatePerSecond)}
-                onChange={(event) => void updateSettings({ requestRatePerSecond: Number(event.target.value) }, 'rate')}
-                className='w-24'
-                disabled={busy === 'rate'}
-              >
-                {[1, 2, 3, 4, 5].map((rate) => (
-                  <option key={rate} value={rate}>
-                    {rate} req/s
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div className='flex items-center justify-between'>
-              <div>
-                <p className='text-[12px] font-medium text-text'>演示 CLI</p>
-                <p className='text-[11px] text-faint'>仅开发环境可用；生产包不包含 fake-cli</p>
-              </div>
-              <Switch
-                checked={settings.demoMode}
-                onChange={(checked) => void updateSettings({ demoMode: checked }, 'demo')}
-                disabled={busy === 'demo' || data.isPackaged}
+              <Segmented
+                value={settings.theme}
+                onChange={(next) => void applyTheme(next)}
+                ariaLabel='主题'
+                items={THEMES}
               />
             </div>
             <div className='flex items-center justify-between'>
@@ -353,7 +349,7 @@ export function SettingsPage() {
       </div>
 
       <Card>
-        <CardHeader title='工作区与数据' description='数据保存在本机 userData，不加密 SQLite，依赖系统磁盘加密。' />
+        <CardHeader title='工作区与数据' description='数据保存在本机，不上传云端。' />
         <div className='grid gap-5 p-5 md:grid-cols-2'>
           <div className='space-y-3'>
             <div className='space-y-1.5 rounded-[8px] border border-line px-3 py-2.5 text-[12px]'>
@@ -379,7 +375,7 @@ export function SettingsPage() {
           </div>
 
           <div className='space-y-3'>
-            <Field label='原始响应保留期' hint='到期后清理 response_json / raw_json，审计不清理'>
+            <Field label='历史查询保留期' hint='审计与任务不受影响'>
               <Select
                 value={String(settings.rawRetentionDays)}
                 onChange={(event) => void updateSettings({ rawRetentionDays: Number(event.target.value) }, 'retention')}
@@ -465,7 +461,7 @@ export function SettingsPage() {
           <CardHeader title='关于' description='本地优先；不采集遥测。' />
           <div className='space-y-2 p-5 text-[12px]'>
             <Row label='应用版本' value={data.appVersion} />
-            <Row label='CLI 基线' value='1.0.1' />
+            <Row label='组件基线' value='1.0.1' />
             <Row label='运行平台' value={`${data.platform} / ${data.arch}`} />
             <Row label='安装形态' value={data.isPackaged ? '已打包' : '开发运行'} />
             <div className='flex flex-wrap gap-2 pt-2'>
@@ -477,7 +473,7 @@ export function SettingsPage() {
               </Button>
             </div>
             <p className='pt-2 text-[11px] leading-5 text-faint'>
-              应用更新通道在当前构建中未配置发布源；不会自动下载或替换应用。CLI 的 Metrics 行为由 CLI 控制，应用不修改 METRICS_LOG_LEVEL。
+              应用更新通道在当前构建中未配置发布源，不会自动替换应用。
             </p>
           </div>
         </Card>
@@ -486,7 +482,7 @@ export function SettingsPage() {
       <ConfirmDialog
         open={cliUpdateOpen}
         onOpenChange={setCliUpdateOpen}
-        title='升级 CLI'
+        title='更新连接组件'
         description='升级期间不要执行写操作。升级完成后会自动重新探测版本与命令树。'
         confirmLabel='确认升级'
         busy={busy === 'cli-update'}
@@ -495,7 +491,7 @@ export function SettingsPage() {
           setCliUpdateOpen(false)
         }}
       >
-        <p className='text-[12px] text-muted'>当前版本 {cli.version ?? '—'}。CLI 更新与应用更新互相独立。</p>
+        <p className='text-[12px] text-muted'>当前版本 {cli.version ?? '—'}。组件更新与应用更新互相独立。</p>
       </ConfirmDialog>
 
       <ConfirmDialog

@@ -62,3 +62,35 @@
 - `audit_ui.py`：无 high/critical；中风险为 Tailwind 任意值使用较多（刻意保持 px 精确度）、侧栏宽度过渡、加载动画无限循环。
 - 焦点、`prefers-reduced-motion`、发丝线、四态页面均有实现。
 - 已知接受项与原因记录在 `docs/design-decisions.md`。
+
+## 1.1 组件补充
+
+| 组件 | 规范 |
+| --- | --- |
+| Segmented | 3px 内边距、滑动 thumb、200ms；用于封面来源、可见范围、主题、搜索类型、请求节流 |
+| Command Palette | 560px、顶部 16%、⌘K 开关、↑↓/Enter/Esc、分组与快捷键提示 |
+| Inspector | 右侧 460–520px 抽屉，260ms 滑入，Dialog 焦点陷阱与 Esc |
+| Row Menu | Base UI Menu，右键或「⋯」触发，危险项使用 danger 色 |
+| Slider | 原生 range + accent 进度轨道，用于封面帧；数值实时显示 |
+| Toolbar | 44px 高、发丝线分隔、筛选与计数右对齐 |
+| Search Field | 8px 圆角、前置图标、可选快捷键提示 |
+| Progress | 2px 轨道；确定进度用宽度过渡，能力检查用不定进度 |
+| Page Skeleton | 标题 + 描述 + 首屏卡片，尺寸接近最终布局 |
+
+交互状态：所有控件具备 hover / active / focus-visible / disabled / loading；Segmented 与 Tabs 使用 `aria-pressed` 或 `data-active`，菜单与弹层由 Base UI 提供键盘与焦点语义。
+
+图标：全部经 `src/renderer/components/icons.tsx` 语义化导出，页面不得直接依赖图标包。
+
+## 1.1 布局调整
+
+- 顶部工具栏不再重复页面标题；页面标题只出现一次。
+- 侧栏底部表达「抖音已连接 / 等待连接 / 需要准备连接」，不暴露 CLI 版本。
+- 设置页把路径、协议、指纹、请求节流收进「技术信息」折叠区。
+- 首次连接为独立全屏路由，不显示工作台侧栏，只有一个主行动。
+- 历史类型改为 2×2 选择块，避免窄侧栏内换行。
+
+## 1.1 内容规则
+
+- 页面标题用名词（作品、评论、搜索、历史、任务），不使用「管理 / 运营 / 工作台」后缀。
+- 删除解释显而易见的副标题；保留审核、不可逆、权限与异常说明。
+- 技术术语（CLI、schema、response_json、tos_object_key）只出现在高级/诊断层。

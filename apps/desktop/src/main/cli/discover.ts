@@ -30,7 +30,7 @@ function parseVersion(output: string): string | null {
 
 async function inspectCandidate(path: string, source: CliCandidate['source']): Promise<CliCandidate | null> {
   if (!isExecutable(path)) return null
-  const result = await captureProcess(path, ['--version'], 5000)
+  const result = await captureProcess(path, ['--version'], 12_000)
   return { path, source, version: parseVersion(`${result.stdout}\n${result.stderr}`) }
 }
 
@@ -54,6 +54,8 @@ function pathCandidates(): string[] {
 
 export async function discoverCli(options: {
   settingsPath: string | null
+  managedPath: string | null
+  managedVersion: string | null
   demoPath: string | null
 }): Promise<DiscoveryResult> {
   const candidates: CliCandidate[] = []
@@ -61,6 +63,7 @@ export async function discoverCli(options: {
   const ordered: { path: string; source: CliCandidate['source'] }[] = []
 
   if (options.settingsPath) ordered.push({ path: options.settingsPath, source: 'settings' })
+  if (options.managedPath) ordered.push({ path: options.managedPath, source: 'managed' })
   if (process.env.DOUYIN_OPEN_CLI_BIN) {
     ordered.push({ path: process.env.DOUYIN_OPEN_CLI_BIN, source: 'env' })
   }
@@ -68,19 +71,31 @@ export async function discoverCli(options: {
   for (const path of defaultPaths()) ordered.push({ path, source: 'default' })
   if (options.demoPath) ordered.push({ path: options.demoPath, source: 'demo' })
 
+  let selected: CliCandidate | null = null
   for (const item of ordered) {
     if (seen.has(item.path)) continue
     seen.add(item.path)
     if (!existsSync(item.path)) continue
+    if (item.source === 'managed') {
+      if (isExecutable(item.path)) {
+        const candidate: CliCandidate = { path: item.path, source: 'managed', version: options.managedVersion }
+        candidates.push(candidate)
+        selected = candidate
+        break
+      }
+      continue
+    }
     const inspected = await inspectCandidate(item.path, item.source)
-    if (inspected) candidates.push(inspected)
+    if (inspected) {
+      candidates.push(inspected)
+      if (inspected.version) {
+        selected = inspected
+        break
+      }
+    }
   }
 
-  const selected =
-    candidates.find((candidate) => candidate.source === 'demo' && candidate.version) ??
-    candidates.find((candidate) => candidate.version) ??
-    candidates[0] ??
-    null
+  selected ??= candidates.find((candidate) => candidate.version) ?? candidates[0] ?? null
 
   return { selected, candidates }
 }

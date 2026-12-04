@@ -532,12 +532,12 @@ export function Tabs({
 }) {
   return (
     <TabsPrimitive.Root value={value} onValueChange={onValueChange} className={className}>
-      <TabsPrimitive.List className='inline-flex items-center gap-0.5 rounded-[8px] bg-surface-2 p-0.5'>
+      <TabsPrimitive.List className='inline-flex items-center gap-0.5 rounded-[8px] bg-surface-3/80 p-[3px]'>
         {items.map((item) => (
           <TabsPrimitive.Tab
             key={item.value}
             value={item.value}
-            className='rounded-[6px] px-3 py-1 text-[12px] font-medium text-muted outline-none transition-colors data-[active]:bg-surface data-[active]:text-text data-[active]:shadow-card'
+            className='rounded-[6px] px-3 py-1 text-[12px] font-medium text-muted outline-none transition-colors data-[active]:bg-surface data-[active]:text-text data-[active]:shadow-[0_1px_2px_rgba(16,20,30,0.08)]'
           >
             {item.label}
           </TabsPrimitive.Tab>
@@ -679,6 +679,196 @@ export function LoadingBlock({ rows = 3 }: { rows?: number }) {
       {Array.from({ length: rows }).map((_, index) => (
         <Skeleton key={index} className={cn('h-10', index === rows - 1 && 'w-2/3')} />
       ))}
+    </div>
+  )
+}
+
+/* ---------------- Segmented ---------------- */
+
+export function Segmented<T extends string | number>({
+  value,
+  onChange,
+  items,
+  className,
+  size = 'md',
+  ariaLabel
+}: {
+  value: T
+  onChange: (value: T) => void
+  items: { value: T; label: React.ReactNode; icon?: React.ElementType }[]
+  className?: string
+  size?: 'sm' | 'md'
+  ariaLabel?: string
+}) {
+  const index = Math.max(0, items.findIndex((item) => item.value === value))
+  return (
+    <div
+      role='group'
+      aria-label={ariaLabel}
+      className={cn('relative grid rounded-[8px] bg-surface-2 p-[3px]', className)}
+      style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+    >
+      <span
+        aria-hidden
+        className='pointer-events-none absolute bottom-[3px] left-[3px] top-[3px] rounded-[6px] bg-surface shadow-[0_1px_2px_rgba(16,20,30,0.08)] transition-transform duration-[var(--motion-state)] ease-[var(--motion-ease)]'
+        style={{
+          width: `calc((100% - 6px) / ${items.length})`,
+          transform: `translateX(${index * 100}%)`
+        }}
+      />
+      {items.map((item) => {
+        const Icon = item.icon
+        const active = item.value === value
+        return (
+          <button
+            key={String(item.value)}
+            type='button'
+            aria-pressed={active}
+            onClick={() => onChange(item.value)}
+            className={cn(
+              'relative z-10 inline-flex items-center justify-center gap-1.5 rounded-[6px] font-medium transition-colors',
+              size === 'sm' ? 'h-6 text-[11.5px]' : 'h-7 text-[12px]',
+              active ? 'text-text' : 'text-muted hover:text-text'
+            )}
+          >
+            {Icon ? <Icon className='size-3.5' /> : null}
+            {item.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ---------------- Search field ---------------- */
+
+export function SearchField({
+  value,
+  onChange,
+  placeholder = '搜索',
+  shortcut,
+  onKeyDown,
+  className,
+  autoFocus
+}: {
+  value: string
+  onChange: (value: string) => void
+  placeholder?: string
+  shortcut?: string
+  onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void
+  className?: string
+  autoFocus?: boolean
+}) {
+  return (
+    <div className={cn('relative', className)}>
+      <Icons.search className='pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint' />
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        className='h-8 w-full rounded-[8px] border border-line bg-surface pl-8 pr-14 text-[12.5px] text-text outline-none placeholder:text-faint focus:border-accent/50 focus:shadow-[0_0_0_3px_var(--wb-focus)]'
+      />
+      {shortcut ? (
+        <span className='pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded-[4px] border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-faint'>
+          {shortcut}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+/* ---------------- Progress ---------------- */
+
+export function ProgressBar({
+  value,
+  indeterminate,
+  className
+}: {
+  value?: number | null
+  indeterminate?: boolean
+  className?: string
+}) {
+  return (
+    <div className={cn('h-1 overflow-hidden rounded-full bg-surface-3', className)}>
+      <div
+        className={cn(
+          'h-full rounded-full bg-accent',
+          indeterminate
+            ? 'wb-indeterminate w-1/3'
+            : 'transition-[width] duration-300 ease-[var(--motion-ease)]'
+        )}
+        style={!indeterminate && value !== null && value !== undefined ? { width: `${Math.min(100, Math.max(2, value))}%` } : undefined}
+      />
+    </div>
+  )
+}
+
+/* ---------------- Slider ---------------- */
+
+export function Slider({
+  value,
+  min = 0,
+  max = 100,
+  step = 1,
+  onChange,
+  label,
+  format
+}: {
+  value: number
+  min?: number
+  max?: number
+  step?: number
+  onChange: (value: number) => void
+  label?: string
+  format?: (value: number) => string
+}) {
+  const percent = max === min ? 0 : ((value - min) / (max - min)) * 100
+  return (
+    <div className='space-y-1.5'>
+      {label || format ? (
+        <div className='flex items-center justify-between text-[11px]'>
+          <span className='text-muted'>{label}</span>
+          <span className='tabular-nums text-text'>{format ? format(value) : value}</span>
+        </div>
+      ) : null}
+      <input
+        type='range'
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className='wb-slider h-4 w-full cursor-default appearance-none bg-transparent'
+        style={{ '--wb-slider-value': `${percent}%` } as React.CSSProperties}
+      />
+    </div>
+  )
+}
+
+/* ---------------- Toolbar ---------------- */
+
+export function Toolbar({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={cn('flex min-h-11 flex-wrap items-center gap-2 border-b border-line px-4 py-2', className)}>
+      {children}
+    </div>
+  )
+}
+
+export function PageSkeleton() {
+  return (
+    <div className='space-y-6' aria-busy='true'>
+      <div className='space-y-2'>
+        <Skeleton className='h-6 w-40' />
+        <Skeleton className='h-3 w-72' />
+      </div>
+      <Skeleton className='h-28 w-full rounded-[12px]' />
+      <div className='grid gap-4 md:grid-cols-2'>
+        <Skeleton className='h-52 rounded-[12px]' />
+        <Skeleton className='h-52 rounded-[12px]' />
+      </div>
     </div>
   )
 }

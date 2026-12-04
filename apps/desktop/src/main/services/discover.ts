@@ -9,7 +9,7 @@ import type { SearchKind, SearchPage, SearchResultItem, UnixMs } from '../../sha
 import type { Repos } from '../db/repositories'
 import type { CliGateway } from '../cli/gateway'
 import type { CliService } from '../cli/service'
-import { asRecord, listFrom, mapSearchResult, pick } from '../cli/mappers'
+import { asBool, asRecord, listFrom, mapSearchResult, pickDeep } from '../cli/mappers'
 import type { AppPaths } from '../paths'
 import type { AuthService } from './auth'
 
@@ -42,6 +42,7 @@ export class DiscoverService {
     duration?: string
     filter?: string
   }): Promise<SearchPage> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const count = input.count ?? 5
     const params: StoredParams = {
@@ -65,10 +66,10 @@ export class DiscoverService {
     )
     const data = run.envelope.data
     const items = this.mapItems(data, 0)
-    const hasMore = Boolean(pick(data, ['has_more', 'hasMore']) ?? false)
-    const cursorRaw = pick(data, ['cursor', 'next_cursor'])
+    const hasMore = asBool(pickDeep(data, ['has_more', 'hasMore']))
+    const cursorRaw = pickDeep(data, ['cursor', 'next_cursor'])
     const cursor = cursorRaw === undefined || cursorRaw === null ? null : String(cursorRaw)
-    const searchId = String(pick(data, ['search_id', 'searchId']) ?? '') || null
+    const searchId = String(pickDeep(data, ['search_id', 'searchId']) ?? '') || null
     const queryId = this.deps.repos.search.createQuery({
       accountId: account.id,
       workspaceId: account.workspaceId,
@@ -84,6 +85,7 @@ export class DiscoverService {
   }
 
   async more(queryId: string): Promise<SearchPage> {
+    await this.deps.cli.ensureReady()
     const query = this.deps.repos.search.getQuery(queryId)
     if (!query) throw new AppError('NOT_FOUND', '搜索记录不存在')
     const account = this.deps.auth.ensureAccount()
@@ -107,13 +109,13 @@ export class DiscoverService {
     const existing = this.deps.repos.search.results(queryId)
     const items = this.mapItems(data, existing.length)
     this.deps.repos.search.insertResults(queryId, items)
-    const hasMore = Boolean(pick(data, ['has_more', 'hasMore']) ?? false)
-    const cursorRaw = pick(data, ['cursor', 'next_cursor'])
+    const hasMore = asBool(pickDeep(data, ['has_more', 'hasMore']))
+    const cursorRaw = pickDeep(data, ['cursor', 'next_cursor'])
     this.deps.repos.search.updateQuery(
       queryId,
       cursorRaw === undefined || cursorRaw === null ? null : String(cursorRaw),
       hasMore,
-      String(pick(data, ['search_id', 'searchId']) ?? '') || null
+      String(pickDeep(data, ['search_id', 'searchId']) ?? '') || null
     )
     return this.buildPage(queryId)
   }
@@ -191,7 +193,7 @@ export class DiscoverService {
   }
 
   private mapItems(data: unknown, offset: number): SearchResultItem[] {
-    return listFrom(data, ['item_list', 'items', 'results', 'data']).map((raw, index) => ({
+    return listFrom(data, ['item_list', 'aweme_list', 'users', 'items', 'results', 'search_result', 'data']).map((raw, index) => ({
       ...mapSearchResult(raw, offset + index),
       ...this.markFromRaw(raw)
     }))

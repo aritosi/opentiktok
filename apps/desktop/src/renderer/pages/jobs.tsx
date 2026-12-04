@@ -18,6 +18,7 @@ import {
   StatusPill,
   StepPill,
   Tabs,
+  Toolbar,
   TabPanel,
   useToast
 } from '@/components/ui'
@@ -37,7 +38,7 @@ const TYPE_LABEL: Record<string, string> = {
   code_upload: '代码上传',
   code_publish: 'Agent 发布',
   logout: '退出登录',
-  cli_update: 'CLI 更新'
+  cli_update: '组件更新'
 }
 
 const STATUS_FILTERS: { value: JobStatus | ''; label: string }[] = [
@@ -132,9 +133,9 @@ export function JobsPage() {
     try {
       await call(api.jobs.reconcile({ jobId: detailId }))
       void queryClient.invalidateQueries()
-      toast({ title: '对账完成', tone: 'success' })
+      toast({ title: '核对完成', tone: 'success' })
     } catch (error) {
-      toast({ title: '对账失败', description: error instanceof Error ? error.message : String(error), tone: 'error' })
+      toast({ title: '核对失败', description: error instanceof Error ? error.message : String(error), tone: 'error' })
     } finally {
       setActionBusy(false)
     }
@@ -168,8 +169,8 @@ export function JobsPage() {
   return (
     <div className='space-y-5'>
       <PageHeader
-        title='任务中心与审计'
-        description='任何一次写操作都能回答：做了什么、做到哪、结果是什么、证据在哪。结果待确认只能通过对账改变。'
+        title='任务'
+        description='结果不确定时只核对，不自动重发。'
         actions={
           <Button variant='secondary' onClick={() => void queryClient.invalidateQueries({ queryKey: ['jobs'] })}>
             <Icons.refresh className='size-3.5' /> 刷新
@@ -179,7 +180,7 @@ export function JobsPage() {
 
       <Tabs value={tab} onValueChange={setTab} items={[{ value: 'jobs', label: '任务' }, { value: 'audit', label: '审计' }]}>
         <TabPanel value='jobs'>
-          <div className='mb-3 flex flex-wrap items-center gap-2'>
+          <Toolbar className='mb-3 rounded-[10px] border bg-surface px-3'>
             <Select value={status} onChange={(event) => setStatus(event.target.value as JobStatus | '')} className='h-7 w-36 text-[12px]'>
               {STATUS_FILTERS.map((item) => (
                 <option key={item.value} value={item.value}>
@@ -195,8 +196,8 @@ export function JobsPage() {
                 </option>
               ))}
             </Select>
-            <span className='text-[11px] text-faint'>共 {jobs.data?.length ?? 0} 条</span>
-          </div>
+            <span className='ml-auto text-[11px] text-faint'>共 {jobs.data?.length ?? 0} 条</span>
+          </Toolbar>
 
           <Card>
             {jobs.isLoading ? (
@@ -225,7 +226,7 @@ export function JobsPage() {
                     key={item.id}
                     type='button'
                     onClick={() => setDetailId(item.id)}
-                    className='flex w-full items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-surface-2/60'
+                    className='wb-list-row flex w-full items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-surface-2/60'
                   >
                     <div className='flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-surface-2 text-faint'>
                       <Icons.jobs className='size-3.5' />
@@ -266,7 +267,7 @@ export function JobsPage() {
                 <Skeleton className='h-8' />
               </div>
             ) : filteredAudit.length === 0 ? (
-              <EmptyState icon={Icons.database} title='暂无审计记录' description='写操作在确认、提交、对账后都会追加审计。' />
+              <EmptyState icon={Icons.database} title='暂无审计记录' description='写操作在确认、提交、核对后都会追加审计。' />
             ) : (
               <div className='divide-y divide-line'>
                 {filteredAudit.map((entry) => (
@@ -323,7 +324,7 @@ export function JobsPage() {
               </Button>
               {job.status === 'unknown' || job.status === 'failed' ? (
                 <Button size='sm' variant='secondary' onClick={() => void reconcile()} isLoading={actionBusy}>
-                  只读对账
+                  核对结果
                 </Button>
               ) : null}
               {job.status === 'failed' || job.status === 'unknown' || job.status === 'canceled' ? (
@@ -385,7 +386,7 @@ export function JobsPage() {
 
             {job.approval ? (
               <div>
-                <p className='mb-2 text-[11px] font-medium text-muted'>确认单快照</p>
+                <p className='mb-2 text-[11px] font-medium text-muted'>确认记录</p>
                 <div className='rounded-[8px] border border-line bg-surface-2 p-3 text-[11.5px]'>
                   <div className='flex flex-wrap items-center gap-3 text-faint'>
                     <span>hash {shortHash(job.approval.payloadHash, 16)}</span>
@@ -466,7 +467,7 @@ export function JobsPage() {
           if (!next) setRetryId(null)
         }}
         title='新建重试任务'
-        description='重试会创建新任务并重新生成确认单，原任务记录保持不变。'
+        description='重试会创建新任务并重新预览确认，原任务记录保持不变。'
         confirmLabel='创建重试'
         busy={actionBusy}
         onConfirm={() => void retry()}

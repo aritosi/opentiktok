@@ -43,7 +43,7 @@ import type { Repos } from '../db/repositories'
 import type { Logger } from '../logging/logger'
 import type { CliGateway } from '../cli/gateway'
 import type { CliService } from '../cli/service'
-import { asRecord, asText, listFrom, pick, asNumber, asLongId } from '../cli/mappers'
+import { asBool, asRecord, asText, listFrom, asNumber, asLongId, pickDeep } from '../cli/mappers'
 import { isInside, workspaceMediaDir } from '../paths'
 import type { AppPaths } from '../paths'
 import type { AuthService } from '../services/auth'
@@ -592,11 +592,11 @@ export class JobEngine {
       authDir: accountRow?.authDir ?? null
     })
     const data = asRecord(run.envelope.data)
-    const publish = asRecord(pick(data, ['Publish', 'publish']))
-    const deployStatus = asText(pick(publish, ['Status', 'status']))
-    const message = asText(pick(publish, ['Message', 'message']))
-    const version = asText(pick(data, ['Version', 'version'])) ?? String(state.version ?? '')
-    const releaseId = asText(pick(data, ['ReleaseID', 'release_id'])) ?? String(state.releaseId ?? '')
+    const publish = asRecord(pickDeep(data, ['Publish', 'publish']))
+    const deployStatus = asText(pickDeep(publish, ['Status', 'status']))
+    const message = asText(pickDeep(publish, ['Message', 'message']))
+    const version = asText(pickDeep(data, ['Version', 'version'])) ?? String(state.version ?? '')
+    const releaseId = asText(pickDeep(data, ['ReleaseID', 'release_id'])) ?? String(state.releaseId ?? '')
     const matches =
       (!state.version || String(state.version) === version) &&
       (!state.releaseId || String(state.releaseId) === releaseId)
@@ -774,7 +774,7 @@ export class JobEngine {
         ...options,
         timeoutMs: Number(process.env.WB_UPLOAD_TIMEOUT_MS) || 10 * 60 * 1000
       })
-      remoteMediaId = asText(pick(run.envelope.data, ['video_id', 'media_id', 'VideoId']))
+      remoteMediaId = asText(pickDeep(run.envelope.data, ['video_id', 'media_id', 'VideoId']))
       if (!remoteMediaId) throw new AppError('INVALID_RESPONSE', '上传成功但没有返回媒体 ID')
       this.deps.repos.jobs.setState(jobId, { remoteMediaId })
       this.deps.repos.publish.update(jobId, { remote_media_id: remoteMediaId, status: 'uploaded' })
@@ -804,7 +804,7 @@ export class JobEngine {
           ...options,
           timeoutMs: 10 * 60 * 1000
         })
-        coverImageId = asText(pick(coverRun.envelope.data, ['image_id', 'imageId']))
+        coverImageId = asText(pickDeep(coverRun.envelope.data, ['image_id', 'imageId']))
         if (!coverImageId) throw new AppError('INVALID_RESPONSE', '封面上传没有返回 image_id')
         this.deps.repos.publish.update(jobId, { cover_image_id: coverImageId, status: 'cover_uploaded' })
         this.deps.repos.jobs.finishStep({
@@ -845,7 +845,7 @@ export class JobEngine {
         logId: submitRun.logId
       })
       const returnedVideoId = asLongId(
-        pick(submitRun.envelope.data, ['aweme_id', 'item_id', 'awemeId', 'video_item_id'])
+        pickDeep(submitRun.envelope.data, ['aweme_id', 'item_id', 'awemeId', 'video_item_id'])
       )
       if (returnedVideoId) {
         this.deps.repos.publish.update(jobId, { video_id: returnedVideoId })
@@ -1101,8 +1101,8 @@ export class JobEngine {
       ]
       const profileRun = await this.deps.gateway.run(buildAvatarProfileGet(), options)
       onlineProfile =
-        asText(pick(profileRun.envelope.data, ['OnlineProfile', 'online_profile'])) ??
-        asText(pick(profileRun.envelope.data, ['OnlineConfigKey', 'online_config_key'])) ??
+        asText(pickDeep(profileRun.envelope.data, ['OnlineProfile', 'online_profile'])) ??
+        asText(pickDeep(profileRun.envelope.data, ['OnlineConfigKey', 'online_config_key'])) ??
         ''
     } catch (error) {
       throw new AppError(
@@ -1147,8 +1147,8 @@ export class JobEngine {
         const nested = asRecord(details.data)
         this.deps.repos.jobs.setState(jobId, {
           agreementUrl:
-            asText(pick(nested, ['agreement_url', 'agreementUrl'])) ??
-            asText(pick(details, ['agreement_url', 'agreementUrl'])) ??
+            asText(pickDeep(nested, ['agreement_url', 'agreementUrl'])) ??
+            asText(pickDeep(details, ['agreement_url', 'agreementUrl'])) ??
             'https://open.douyin.com/docs/avatar-agreement',
           needAgreement: true
         })
@@ -1186,7 +1186,7 @@ export class JobEngine {
         : []
     const profile =
       profileResult.status === 'fulfilled'
-        ? asText(pick(profileResult.value.envelope.data, ['OnlineProfile', 'online_profile'])) ?? ''
+        ? asText(pickDeep(profileResult.value.envelope.data, ['OnlineProfile', 'online_profile'])) ?? ''
         : ''
     if (bizIds.length > 0 || profile) {
       this.deps.repos.jobs.finishStep({
@@ -1241,7 +1241,7 @@ export class JobEngine {
     })
     this.deps.repos.jobs.startStep(jobId, 2)
     const check = await this.deps.gateway.run(buildAvatarProfileGet(), options)
-    const online = asText(pick(check.envelope.data, ['OnlineProfile', 'online_profile'])) ?? ''
+    const online = asText(pickDeep(check.envelope.data, ['OnlineProfile', 'online_profile'])) ?? ''
     if (online.trim() === input.profile.trim()) {
       this.deps.repos.jobs.finishStep({ jobId, seq: 2, status: 'succeeded', responseSummary: '线上人设已一致' })
       this.deps.repos.jobs.updateStatus(jobId, 'succeeded', { result: { profile: online } })
@@ -1279,8 +1279,8 @@ export class JobEngine {
       ...options,
       timeoutMs: 120_000
     })
-    const accepted = Boolean(pick(run.envelope.data, ['accepted']) ?? false)
-    const objectKey = asText(pick(run.envelope.data, ['tos_object_key', 'tosObjectKey']))
+    const accepted = asBool(pickDeep(run.envelope.data, ['accepted']))
+    const objectKey = asText(pickDeep(run.envelope.data, ['tos_object_key', 'tosObjectKey']))
     if (!accepted || !objectKey) throw new AppError('INVALID_RESPONSE', '音色创建未被受理')
     this.deps.repos.jobs.setState(jobId, { tosObjectKey: objectKey })
     this.deps.repos.jobs.finishStep({
@@ -1296,9 +1296,9 @@ export class JobEngine {
       options
     )
     const matched =
-      asNumber(pick(query.envelope.data, ['generate_status', 'generateStatus'])) === 2 &&
-      Boolean(pick(query.envelope.data, ['has_avatar_voice', 'hasAvatarVoice'])) &&
-      asText(pick(query.envelope.data, ['resource_path', 'resourcePath'])) === objectKey
+      asNumber(pickDeep(query.envelope.data, ['generate_status', 'generateStatus'])) === 2 &&
+      asBool(pickDeep(query.envelope.data, ['has_avatar_voice', 'hasAvatarVoice'])) &&
+      asText(pickDeep(query.envelope.data, ['resource_path', 'resourcePath'])) === objectKey
     this.deps.repos.jobs.finishStep({
       jobId,
       seq: 2,
@@ -1323,8 +1323,8 @@ export class JobEngine {
       // 自建服务要求已部署，重新验证一次。
       const info = await this.deps.agent.info()
       const status = await this.deps.gateway.run(buildHighCodePublishStatus(), options)
-      const publish = asRecord(pick(status.envelope.data, ['Publish', 'publish']))
-      const deployed = asText(pick(publish, ['Status', 'status']))
+      const publish = asRecord(pickDeep(status.envelope.data, ['Publish', 'publish']))
+      const deployed = asText(pickDeep(publish, ['Status', 'status']))
       if (deployed !== 'DEPLOYED' || !info.exists) {
         throw new AppError('PRECONDITION_FAILED', '自建 Agent 尚未部署成功，不能开通外部服务')
       }
@@ -1387,8 +1387,8 @@ export class JobEngine {
       ...options,
       timeoutMs: 120_000
     })
-    const artifactUrl = asText(pick(run.envelope.data, ['CodeArtifactURL', 'code_artifact_url']))
-    const artifactSha = asText(pick(run.envelope.data, ['CodeArtifactSHA256', 'code_artifact_sha256']))
+    const artifactUrl = asText(pickDeep(run.envelope.data, ['CodeArtifactURL', 'code_artifact_url']))
+    const artifactSha = asText(pickDeep(run.envelope.data, ['CodeArtifactSHA256', 'code_artifact_sha256']))
     if (!artifactUrl) throw new AppError('INVALID_RESPONSE', '代码包上传没有返回 Artifact URL')
     this.deps.repos.jobs.setState(jobId, { artifactUrl, artifactSha })
     this.deps.repos.jobs.finishStep({
@@ -1403,7 +1403,7 @@ export class JobEngine {
       { args: ['high-code-avatar', 'get'], redactedArgs: ['high-code-avatar', 'get'], category: 'read', label: 'high-code-avatar get' },
       options
     )
-    const remote = asText(pick(check.envelope.data, ['CodeArtifactURL', 'code_artifact_url']))
+    const remote = asText(pickDeep(check.envelope.data, ['CodeArtifactURL', 'code_artifact_url']))
     const verified = Boolean(remote && remote === artifactUrl)
     this.deps.repos.jobs.finishStep({
       jobId,
@@ -1433,8 +1433,8 @@ export class JobEngine {
       ...options,
       timeoutMs: 60_000
     })
-    const version = asText(pick(run.envelope.data, ['Version', 'version']))
-    const releaseId = asText(pick(run.envelope.data, ['ReleaseID', 'release_id']))
+    const version = asText(pickDeep(run.envelope.data, ['Version', 'version']))
+    const releaseId = asText(pickDeep(run.envelope.data, ['ReleaseID', 'release_id']))
     this.deps.repos.jobs.setState(jobId, { version, releaseId })
     this.deps.repos.jobs.finishStep({
       jobId,
@@ -1513,7 +1513,7 @@ export class JobEngine {
           accountId: accountId ?? undefined,
           authDir: account?.authDir ?? null
         })
-        const online = asText(pick(result.envelope.data, ['OnlineProfile', 'online_profile'])) ?? ''
+        const online = asText(pickDeep(result.envelope.data, ['OnlineProfile', 'online_profile'])) ?? ''
         const matched = online.trim() === input.profile.trim()
         this.deps.repos.jobs.finishStep({
           jobId,
@@ -1535,9 +1535,9 @@ export class JobEngine {
         )
         const matched =
           Boolean(objectKey) &&
-          asNumber(pick(result.envelope.data, ['generate_status', 'generateStatus'])) === 2 &&
-          Boolean(pick(result.envelope.data, ['has_avatar_voice', 'hasAvatarVoice'])) &&
-          asText(pick(result.envelope.data, ['resource_path', 'resourcePath'])) === objectKey
+          asNumber(pickDeep(result.envelope.data, ['generate_status', 'generateStatus'])) === 2 &&
+          asBool(pickDeep(result.envelope.data, ['has_avatar_voice', 'hasAvatarVoice'])) &&
+          asText(pickDeep(result.envelope.data, ['resource_path', 'resourcePath'])) === objectKey
         this.deps.repos.jobs.finishStep({
           jobId,
           seq,
@@ -1560,7 +1560,7 @@ export class JobEngine {
           accountId: accountId ?? undefined,
           authDir: account?.authDir ?? null
         })
-        const remote = asText(pick(result.envelope.data, ['CodeArtifactURL', 'code_artifact_url']))
+        const remote = asText(pickDeep(result.envelope.data, ['CodeArtifactURL', 'code_artifact_url']))
         const matched = Boolean(expected && remote === expected)
         this.deps.repos.jobs.finishStep({
           jobId,
@@ -1583,10 +1583,10 @@ export class JobEngine {
           accountId: accountId ?? undefined,
           authDir: account?.authDir ?? null
         })
-        const publish = asRecord(pick(result.envelope.data, ['Publish', 'publish']))
-        const deployStatus = asText(pick(publish, ['Status', 'status']))
-        const version = asText(pick(result.envelope.data, ['Version', 'version']))
-        const releaseId = asText(pick(result.envelope.data, ['ReleaseID', 'release_id']))
+        const publish = asRecord(pickDeep(result.envelope.data, ['Publish', 'publish']))
+        const deployStatus = asText(pickDeep(publish, ['Status', 'status']))
+        const version = asText(pickDeep(result.envelope.data, ['Version', 'version']))
+        const releaseId = asText(pickDeep(result.envelope.data, ['ReleaseID', 'release_id']))
         const matched =
           (!state.version || state.version === version) &&
           (!state.releaseId || state.releaseId === releaseId) &&

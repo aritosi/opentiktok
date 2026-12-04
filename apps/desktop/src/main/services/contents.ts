@@ -13,6 +13,7 @@ import type { Repos } from '../db/repositories'
 import type { CliGateway } from '../cli/gateway'
 import type { CliService } from '../cli/service'
 import {
+  asBool,
   asNumber,
   asRecord,
   asText,
@@ -21,7 +22,7 @@ import {
   mapRelationUser,
   mapVideo,
   mapVideoDetail,
-  pick
+  pickDeep
 } from '../cli/mappers'
 import type { AuthService } from './auth'
 
@@ -45,6 +46,7 @@ export class ContentsService {
   ) {}
 
   async list(input: { count?: number; maxTime?: string; refresh?: boolean }): Promise<VideoPage> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const count = input.count ?? 20
     const cacheKey = `${account.id}:${input.maxTime ?? 'first'}:${count}`
@@ -59,9 +61,9 @@ export class ContentsService {
       { bin: this.deps.cli.bin(), accountId: account.id, authDir: account.authDir }
     )
     const data = run.envelope.data
-    const items = listFrom(data, ['video_list', 'item_list', 'videos']).map(mapVideo)
-    const hasMore = Boolean(pick(data, ['has_more', 'hasMore']) ?? false)
-    const cursorRaw = pick(data, ['cursor', 'next_cursor', 'nextMaxTime'])
+    const items = listFrom(data, ['video_list', 'aweme_list', 'item_list', 'videos']).map(mapVideo)
+    const hasMore = asBool(pickDeep(data, ['has_more', 'hasMore']) ?? false)
+    const cursorRaw = pickDeep(data, ['cursor', 'next_cursor', 'max_cursor', 'max_time', 'nextMaxTime'])
     const cursor = cursorRaw === undefined || cursorRaw === null ? null : String(cursorRaw)
     const last = items[items.length - 1]
     const nextMaxTime = hasMore
@@ -74,6 +76,7 @@ export class ContentsService {
   }
 
   async detail(videoIds: string[]): Promise<VideoDetail[]> {
+    await this.deps.cli.ensureReady()
     if (videoIds.length === 0) return []
     if (videoIds.length > 20) throw new AppError('INVALID_ARGUMENT', '一次最多查询 20 个作品')
     const account = this.deps.auth.ensureAccount()
@@ -87,7 +90,7 @@ export class ContentsService {
         accountId: account.id,
         authDir: account.authDir
       })
-      const items = listFrom(run.envelope.data, ['video_list', 'item_list', 'videos'])
+      const items = listFrom(run.envelope.data, ['video_list', 'aweme_list', 'item_list', 'videos'])
       for (const raw of items) {
         const video = mapVideoDetail(raw)
         this.detailCache.set(`${account.id}:${video.videoId}`, { at: Date.now(), video })
@@ -99,6 +102,7 @@ export class ContentsService {
   }
 
   async text(videoId: string): Promise<{ videoId: string; text: string | null }> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const run = await this.deps.gateway.run(buildVideoText(videoId), {
       bin: this.deps.cli.bin(),
@@ -108,7 +112,7 @@ export class ContentsService {
     const data = asRecord(run.envelope.data)
     return {
       videoId,
-      text: asText(pick(data, ['high_quality_text', 'text', 'desc'])) ?? null
+      text: asText(pickDeep(data, ['high_quality_text', 'text', 'desc'])) ?? null
     }
   }
 
@@ -118,6 +122,7 @@ export class ContentsService {
     maxTime?: string
     offset?: number
   }): Promise<RelationPage> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const count = input.count ?? 20
     const options = { bin: this.deps.cli.bin(), accountId: account.id, authDir: account.authDir }
@@ -129,9 +134,9 @@ export class ContentsService {
           : buildUserFavorites(count, undefined, input.maxTime)
       const run = await this.deps.gateway.run(spec, options)
       const data = run.envelope.data
-      const videos = listFrom(data, ['item_list', 'video_list', 'videos']).map(mapVideo)
-      const hasMore = Boolean(pick(data, ['has_more', 'hasMore']) ?? false)
-      const cursorRaw = pick(data, ['cursor', 'next_cursor'])
+      const videos = listFrom(data, ['item_list', 'video_list', 'aweme_list', 'videos']).map(mapVideo)
+      const hasMore = asBool(pickDeep(data, ['has_more', 'hasMore']) ?? false)
+      const cursorRaw = pickDeep(data, ['cursor', 'next_cursor'])
       const last = videos[videos.length - 1]
       return {
         kind: input.kind,
@@ -156,8 +161,8 @@ export class ContentsService {
       const offset = input.offset ?? 0
       const run = await this.deps.gateway.run(buildUserMutuals(count, offset), options)
       const data = run.envelope.data
-      const users = listFrom(data, ['users', 'user_list']).map(mapRelationUser)
-      const hasMore = Boolean(pick(data, ['has_more', 'hasMore']) ?? false)
+      const users = listFrom(data, ['users', 'user_list', 'followers']).map(mapRelationUser)
+      const hasMore = asBool(pickDeep(data, ['has_more', 'hasMore']) ?? false)
       return {
         kind: 'mutuals',
         videos: [],
@@ -171,15 +176,15 @@ export class ContentsService {
 
     const run = await this.deps.gateway.run(buildUserFollowing(count, input.maxTime), options)
     const data = run.envelope.data
-    const rawUsers = listFrom(data, ['users', 'user_list'])
+    const rawUsers = listFrom(data, ['users', 'user_list', 'followers'])
     const times = listFrom(data, ['create_time_list', 'createTimeList'])
     const users = rawUsers.map((raw, index) => {
       const mapped = mapRelationUser(raw)
       const occurred = asUnixMs(times[index])
       return { ...mapped, ...(occurred !== null ? { followedAt: occurred } : {}) }
     })
-    const hasMore = Boolean(pick(data, ['has_more', 'hasMore']) ?? false)
-    const cursorRaw = pick(data, ['cursor', 'next_cursor'])
+    const hasMore = asBool(pickDeep(data, ['has_more', 'hasMore']) ?? false)
+    const cursorRaw = pickDeep(data, ['cursor', 'next_cursor'])
     const lastTime = times[times.length - 1]
     return {
       kind: 'following',

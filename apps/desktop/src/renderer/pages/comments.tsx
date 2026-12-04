@@ -19,6 +19,7 @@ import {
   Field,
   Input,
   PageHeader,
+  PageSkeleton,
   Select,
   Skeleton,
   useToast
@@ -229,10 +230,22 @@ export function CommentsPage() {
     }
   }
 
+  if (dashboard.isLoading) return <PageSkeleton />
+
+  if (dashboard.isError) {
+    return (
+      <Alert tone='danger' title='无法读取账号状态'>
+        <Button size='sm' variant='secondary' className='mt-2' onClick={() => void dashboard.refetch()}>
+          重试
+        </Button>
+      </Alert>
+    )
+  }
+
   if (!loggedIn) {
     return (
       <div>
-        <PageHeader title='评论运营' description='两级评论树、逐条确认、结果未知时只读对账。' />
+        <PageHeader title='评论' />
         <Card>
           <EmptyState
             icon={Icons.lock}
@@ -251,14 +264,13 @@ export function CommentsPage() {
   return (
     <div className='space-y-5'>
       <PageHeader
-        title='评论运营'
-        description='无法仅凭昵称猜 comment-id；二级回复同时绑定一级评论与目标回复。提交前必须展示目标原文。'
+        title='评论'
       />
 
       <Card>
         <CardHeader
           title='选择作品'
-          description='从最近作品选择，或粘贴作品 ID。评论与作品 ID 不是同一个概念。'
+          description='从作品库选择，或粘贴作品 ID。'
           action={
             <Badge tone='outline'>评论正文上限 2000 字</Badge>
           }
@@ -306,7 +318,7 @@ export function CommentsPage() {
 
       {jobId ? (
         <Card>
-          <CardHeader title='回复任务' description='结果未知时请只读对账，不要重复提交。' />
+          <CardHeader title='回复任务' description='结果不确定时请核对，不要重复提交。' />
           <div className='p-5'>
             <JobProgress jobId={jobId} />
           </div>
@@ -317,7 +329,7 @@ export function CommentsPage() {
         <Card>
           <CardHeader
             title='评论列表'
-            description={comments.data?.pages[0]?.hasMore ? '每页 20 条，可继续加载' : '按服务端返回顺序展示'}
+            description={comments.data?.pages[0]?.hasMore ? '可继续加载' : undefined}
             action={
               <Button size='sm' variant='ghost' onClick={() => void comments.refetch()} isLoading={comments.isFetching}>
                 <Icons.refresh className='size-3.5' /> 刷新
@@ -348,7 +360,7 @@ export function CommentsPage() {
               </Alert>
             </div>
           ) : comments.data?.pages[0]?.items.length === 0 ? (
-            <EmptyState title='还没有评论' description='空列表是有效结果，不代表未登录。' />
+            <EmptyState title='还没有评论' />
           ) : (
             <div className='divide-y divide-line'>
               {comments.data?.pages.flatMap((page) => page.items).map((comment) => (
@@ -392,7 +404,7 @@ export function CommentsPage() {
 
         <div className='space-y-4'>
           <Card>
-            <CardHeader title='草稿' description='按作品聚合，自动保存。' />
+            <CardHeader title='草稿' description='自动保存' />
             {drafts.data && drafts.data.length > 0 ? (
               <div className='divide-y divide-line'>
                 {drafts.data.map((draft) => (
@@ -417,15 +429,6 @@ export function CommentsPage() {
             )}
           </Card>
 
-          <Card>
-            <CardHeader title='回复规则' />
-            <div className='space-y-2 p-4 text-[11.5px] leading-5 text-muted'>
-              <p>· 一级评论使用 comment reply，ReplyId 等于该评论 ID。</p>
-              <p>· 回复的回复会同时携带 ReplyId 与 ReplyToReplyId。</p>
-              <p>· 提交成功不等于审核通过；结果未知时保持待确认。</p>
-              <p>· v1 不提供「一键回复全部」。</p>
-            </div>
-          </Card>
         </div>
       </div>
 
@@ -491,7 +494,7 @@ function CommentRow({
 }) {
   const [expanded, setExpanded] = React.useState(false)
   return (
-    <div className='px-5 py-4'>
+    <div className='wb-list-row px-5 py-4'>
       <div className='flex gap-3'>
         <AvatarBubble name={comment.user.nickname} size={30} />
         <div className='min-w-0 flex-1'>
@@ -614,7 +617,7 @@ function Composer({
             取消
           </Button>
           <Button size='sm' variant='primary' onClick={onSubmit} isLoading={busy} disabled={!value.trim()}>
-            生成确认单
+            预览并确认
           </Button>
         </div>
       </div>

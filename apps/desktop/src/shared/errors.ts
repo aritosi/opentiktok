@@ -1,5 +1,7 @@
 export type ErrorCode =
   | 'CLI_NOT_FOUND'
+  | 'CLI_INSTALL_FAILED'
+  | 'CLI_CHECKSUM_MISMATCH'
   | 'CLI_VERSION_UNSUPPORTED'
   | 'CLI_PROTOCOL_ERROR'
   | 'CLI_SCHEMA_UNSUPPORTED'
@@ -38,7 +40,9 @@ export interface ErrorDto {
 }
 
 const MESSAGES: Record<ErrorCode, string> = {
-  CLI_NOT_FOUND: '未找到抖音 CLI',
+  CLI_NOT_FOUND: '未找到抖音连接组件',
+  CLI_INSTALL_FAILED: '连接组件安装失败',
+  CLI_CHECKSUM_MISMATCH: '连接组件校验失败',
   CLI_VERSION_UNSUPPORTED: 'CLI 版本过低，写操作已禁用',
   CLI_PROTOCOL_ERROR: 'CLI 输出无法解析',
   CLI_SCHEMA_UNSUPPORTED: 'CLI 协议版本不兼容',

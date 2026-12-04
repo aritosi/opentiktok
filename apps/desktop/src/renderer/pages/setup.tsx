@@ -1,26 +1,22 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 
 import { api, call, qk } from '@/lib/wb'
 import { useBootstrap, useDashboard } from '@/app/hooks'
 import { useUi } from '@/app/store'
-import { scopeLabel, t } from '@/i18n/zh-CN'
-import { Alert, Badge, Button, Card, CardHeader, EmptyState, Field, Input, PageHeader, Skeleton, useToast } from '@/components/ui'
+import type { CliInstallProgress, CliSource } from '@shared/types'
+import { Alert, Badge, Button, Card, Field, Input, Spinner, useToast } from '@/components/ui'
 import { Icons } from '@/components/icons'
-import { cn, formatDateTime } from '@/lib/utils'
+import { LoginDialog } from '@/components/login-dialog'
+import { cn, formatCount } from '@/lib/utils'
 
-const MAC_COMMAND = `tmp_dir="$(mktemp -d)"
-curl --fail --location --proto '=https' --proto-redir '=https' \\
-  'https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/install.sh' \\
-  --output "$tmp_dir/install.sh" &&
-sh "$tmp_dir/install.sh"`
-
-const WINDOWS_COMMAND = `$installer = Join-Path $env:TEMP "douyin-open-cli-install.ps1"
-Invoke-WebRequest -UseBasicParsing \`
-  "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/install.ps1" \`
-  -OutFile $installer
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -AddToPath`
+const INSTALL_STEPS: { key: CliInstallProgress['stage'][]; label: string }[] = [
+  { key: ['resolve'], label: '获取官方版本' },
+  { key: ['download'], label: '下载连接组件' },
+  { key: ['verify', 'extract'], label: '校验并解压' },
+  { key: ['install', 'probe', 'done'], label: '检测能力' }
+]
 
 export function SetupPage() {
   const bootstrap = useBootstrap()
@@ -29,24 +25,65 @@ export function SetupPage() {
   const navigate = useNavigate()
   const setLoginOpen = useUi((state) => state.setLoginDialogOpen)
   const { toast } = useToast()
+
+  const [progress, setProgress] = React.useState<CliInstallProgress | null>(null)
+  const [installing, setInstalling] = React.useState(false)
+  const [installError, setInstallError] = React.useState<string | null>(null)
+  const [advanced, setAdvanced] = React.useState(false)
   const [manualPath, setManualPath] = React.useState('')
   const [reprobing, setReprobing] = React.useState(false)
-  const diagnostics = useQuery({
-    queryKey: qk.diagnostics,
-    queryFn: () => call(api.settings.diagnostics()),
-    retry: false
-  })
+
+  React.useEffect(() => {
+    const unsubscribe = api.cli.onInstallProgress((next) => setProgress(next))
+    return unsubscribe
+  }, [])
 
   const data = bootstrap.data
   const cli = data?.cli
-  const isWindows = data?.platform === 'win32'
+  const account = dashboard.data?.account ?? data?.accounts.find((item) => item.id === data.activeAccountId) ?? null
+  const loggedIn = Boolean(dashboard.data?.auth?.loggedIn)
+  const connected = loggedIn && Boolean(account)
+  const hasCli = Boolean(cli?.found)
+  const checking = !hasCli && cli?.probeState === 'pending'
+  const demo = Boolean(cli?.demo)
+
+  const install = async (): Promise<void> => {
+    setInstalling(true)
+    setInstallError(null)
+    setProgress(null)
+    try {
+      await call(api.cli.install())
+      await queryClient.invalidateQueries()
+      await queryClient.refetchQueries({ queryKey: qk.bootstrap })
+      toast({ title: '连接组件已准备好', tone: 'success' })
+      setLoginOpen(true)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setInstallError(message)
+      setProgress((prev) =>
+        prev && prev.stage !== 'error'
+          ? { ...prev, stage: 'error', message, error: message }
+          : progress
+      )
+    } finally {
+      setInstalling(false)
+    }
+  }
+
+  const connect = (): void => {
+    if (!hasCli) {
+      void install()
+      return
+    }
+    setLoginOpen(true)
+  }
 
   const reprobe = async (): Promise<void> => {
     setReprobing(true)
     try {
       await call(api.cli.reprobe(manualPath.trim() ? { path: manualPath.trim() } : {}))
       await queryClient.invalidateQueries()
-      toast({ title: '已重新检测 CLI', tone: 'success' })
+      toast({ title: '已重新检测', tone: 'success' })
     } catch (error) {
       toast({ title: '检测失败', description: error instanceof Error ? error.message : String(error), tone: 'error' })
     } finally {
@@ -54,274 +91,351 @@ export function SetupPage() {
     }
   }
 
-  if (!data || !cli) {
-    return <Skeleton className='h-64 w-full' />
+  const copyDiagnostics = async (): Promise<void> => {
+    try {
+      const diagnostics = await call(api.settings.diagnostics())
+      await navigator.clipboard.writeText(JSON.stringify(diagnostics, null, 2))
+      toast({ title: '诊断信息已复制', tone: 'success' })
+    } catch (error) {
+      toast({ title: '复制失败', description: error instanceof Error ? error.message : String(error), tone: 'error' })
+    }
   }
 
-  const workspaceAccount = dashboard.data?.account ?? null
-  const loggedIn = Boolean(dashboard.data?.auth?.loggedIn)
+  const activeIndex = progress ? INSTALL_STEPS.findIndex((step) => step.key.includes(progress.stage)) : -1
+  const downloading = progress?.stage === 'download'
+  const canReturn = (data?.accounts.length ?? 0) > 0
 
   return (
-    <div className='space-y-6'>
-      <PageHeader
-        eyebrow='INITIAL SETUP'
-        title='初始化工作台'
-        description='抖音工作台只通过官方 douyin-open-cli 访问抖音能力。先完成 CLI 检测与账号授权，再进入日常运营。'
-        actions={
-          cli.found ? (
-            <Button variant='primary' onClick={() => navigate('/')}>
-              进入总览 <Icons.arrowRight className='size-3.5' />
+    <div className='relative flex h-full flex-col overflow-y-auto bg-bg'>
+      <header className='drag flex h-[52px] shrink-0 items-center px-[84px]'>
+        <div className='no-drag flex items-center gap-2'>
+          <span className='flex size-[22px] items-center justify-center rounded-[6px] bg-text text-[11px] font-semibold text-surface'>
+            抖
+          </span>
+          <span className='text-[12.5px] font-semibold tracking-[-0.01em] text-text'>抖音工作台</span>
+        </div>
+        <div className='no-drag ml-auto flex items-center gap-1.5'>
+          {canReturn ? (
+            <Button size='sm' variant='ghost' onClick={() => navigate('/')}>
+              返回工作台
             </Button>
-          ) : null
-        }
-      />
+          ) : null}
+        </div>
+      </header>
 
-      {cli.demo ? (
-        <Alert tone='accent' title='当前使用演示 CLI'>
-          开发环境未检测到真实 CLI，已自动启用内置的 fake-cli。它只用于界面与流程演示，不会连接抖音。打包产物不包含该程序。
-        </Alert>
-      ) : null}
-
-      <div className='grid gap-4 lg:grid-cols-[1.35fr_1fr]'>
-        <Card>
-          <CardHeader
-            title='CLI 状态'
-            description='唯一耦合点：命令发现、能力探测与写入准入。'
-            action={
-              <Button size='sm' variant='secondary' onClick={() => void reprobe()} isLoading={reprobing}>
-                <Icons.refresh className='size-3.5' /> 重新检测
-              </Button>
-            }
-          />
-          <div className='space-y-4 p-5'>
-            <div className='flex items-start gap-3'>
-              <span
-                className={cn(
-                  'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px]',
-                  cli.found ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'
-                )}
-              >
-                {cli.found ? <Icons.check className='size-4' /> : <Icons.warning className='size-4' />}
-              </span>
-              <div className='min-w-0 flex-1'>
-                <div className='flex flex-wrap items-center gap-2'>
-                  <p className='text-[14px] font-medium'>
-                    {cli.found ? `已连接 douyin-open-cli ${cli.version ?? ''}` : '未找到抖音 CLI'}
-                  </p>
-                  {cli.demo ? <Badge tone='outline'>演示</Badge> : null}
-                  {cli.found ? (
-                    <Badge tone={cli.writesEnabled ? 'success' : 'warn'}>
-                      {cli.writesEnabled ? '写操作可用' : '仅只读'}
-                    </Badge>
-                  ) : null}
-                </div>
-                <p className='mt-1 break-all font-mono text-[11px] text-faint'>{cli.path ?? '尚未选择可执行文件'}</p>
-                <p className='mt-1 text-[11px] text-muted'>
-                  {cli.source ? t.cliSource[cli.source] ?? cli.source : '—'} · {cli.platform}/{cli.arch}
-                  {cli.schemaVersion ? ` · schema v${cli.schemaVersion}` : ''}
-                </p>
-              </div>
+      <div className='flex flex-1 items-start justify-center px-6 pb-16 pt-[5vh]'>
+        <div className='w-full max-w-[620px]'>
+          <div className='mb-7 flex flex-col items-center text-center'>
+            <div
+              className={cn(
+                'mb-4 flex size-12 items-center justify-center rounded-[14px]',
+                connected ? 'bg-success-soft text-success' : 'bg-accent-soft text-accent-text'
+              )}
+            >
+              {connected ? <Icons.success className='size-6' /> : <Icons.sparkles className='size-6' />}
             </div>
+            <h1 className='text-[26px] font-semibold tracking-[-0.03em] text-text'>
+              {connected ? '已连接' : '连接抖音'}
+            </h1>
+            <p className='mt-1.5 max-w-sm text-[13px] leading-6 text-muted'>
+              {connected
+                ? '连接正常，可以开始发布和管理内容。'
+                : '登录你的账号，开始发布、查看数据和回复评论。'}
+            </p>
+          </div>
 
-            {!cli.found ? (
-              <div className='space-y-3'>
-                <Alert tone='warn' title='安装官方 CLI'>
-                  应用不会代下载或代执行安装脚本。请复制对应平台的官方命令，在你的终端中运行，然后回到这里重新检测。
-                </Alert>
-                <div className='rounded-[10px] border border-line bg-surface-2'>
-                  <div className='flex items-center justify-between border-b border-line px-3 py-2'>
-                    <span className='text-[11px] font-medium text-muted'>{isWindows ? 'Windows PowerShell' : 'macOS / Linux'}</span>
-                    <Button
-                      size='sm'
-                      variant='ghost'
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(isWindows ? WINDOWS_COMMAND : MAC_COMMAND)
-                        toast({ title: '安装命令已复制', tone: 'success' })
-                      }}
-                    >
-                      <Icons.copy className='size-3.5' /> 复制
-                    </Button>
+          <Card className='overflow-hidden'>
+            {connected && account ? (
+              <div className='p-6'>
+                <div className='flex items-center gap-3.5'>
+                  <span className='flex size-12 items-center justify-center rounded-full bg-surface-3 text-[17px] font-semibold text-muted'>
+                    {(account.nickname ?? account.label).slice(0, 1)}
+                  </span>
+                  <div className='min-w-0 flex-1'>
+                    <div className='flex items-center gap-2'>
+                      <p className='truncate text-[15px] font-medium'>{account.nickname ?? account.label}</p>
+                      <Badge tone='success'>已连接</Badge>
+                    </div>
+                    <p className='mt-0.5 truncate text-[11.5px] text-faint'>
+                      {account.openIdMasked ? `open_id ${account.openIdMasked}` : '抖音账号'}
+                      {dashboard.data?.followerCount !== null && dashboard.data?.followerCount !== undefined
+                        ? ` · ${formatCount(dashboard.data.followerCount)} 粉丝`
+                        : ''}
+                    </p>
                   </div>
-                  <pre className='overflow-x-auto whitespace-pre-wrap break-all px-3 py-3 font-mono text-[11px] leading-5 text-muted'>
-                    {isWindows ? WINDOWS_COMMAND : MAC_COMMAND}
-                  </pre>
                 </div>
-                <div className='grid grid-cols-[1fr_auto] gap-2'>
-                  <Field label='已有可执行文件？填写绝对路径'>
+                {dashboard.data?.auth?.missingScopes?.length ? (
+                  <Alert tone='warn' className='mt-4'>
+                    部分能力尚未授权。使用对应功能时会提示重新连接，不影响已有数据。
+                  </Alert>
+                ) : null}
+                <div className='mt-6 flex items-center gap-2'>
+                  <Button
+                    variant='primary'
+                    size='lg'
+                    className='flex-1'
+                    onClick={async () => {
+                      await queryClient.refetchQueries({ queryKey: qk.bootstrap })
+                      navigate('/')
+                    }}
+                  >
+                    进入工作台
+                  </Button>
+                  <Button variant='secondary' size='lg' onClick={() => setLoginOpen(true)}>
+                    重新连接
+                  </Button>
+                </div>
+                <button
+                  type='button'
+                  onClick={() => navigate('/settings')}
+                  className='mt-3 w-full text-center text-[11.5px] text-faint hover:text-muted'
+                >
+                  管理账号与本地数据
+                </button>
+              </div>
+            ) : checking ? (
+              <div className='flex flex-col items-center justify-center p-10'>
+                <Spinner className='size-5' />
+                <p className='mt-3 text-[13px] font-medium text-text'>正在检查连接…</p>
+                <p className='mt-1 text-[11.5px] text-muted'>第一次启动可能需要几秒钟。</p>
+              </div>
+            ) : installing || installError ? (
+              <div className='p-6'>
+                <div className='mb-5 flex items-center justify-between'>
+                  <div>
+                    <p className='text-[13px] font-medium text-text'>正在准备连接组件</p>
+                    <p className='mt-0.5 text-[11.5px] text-muted'>从官方发行源下载，并校验 SHA-256。</p>
+                  </div>
+                  {progress?.version ? <Badge tone='outline'>v{progress.version}</Badge> : null}
+                </div>
+
+                <ol className='space-y-2.5'>
+                  {INSTALL_STEPS.map((step, index) => {
+                    const done = progress?.stage === 'done' || (activeIndex >= 0 && index < activeIndex)
+                    const active = activeIndex === index && progress?.stage !== 'done'
+                    return (
+                      <li key={step.label} className='flex items-center gap-2.5'>
+                        <span
+                          className={cn(
+                            'flex size-5 shrink-0 items-center justify-center rounded-full text-[10px]',
+                            done
+                              ? 'bg-success-soft text-success'
+                              : active
+                                ? 'bg-accent-soft text-accent-text'
+                                : 'bg-surface-2 text-faint'
+                          )}
+                        >
+                          {done ? (
+                            <Icons.check className='size-3' stroke={3} />
+                          ) : active ? (
+                            <Spinner className='size-3' />
+                          ) : (
+                            index + 1
+                          )}
+                        </span>
+                        <span className={cn('text-[12.5px]', done || active ? 'text-text' : 'text-faint')}>
+                          {step.label}
+                        </span>
+                        {active && downloading ? <span className='ml-auto text-[11px] tabular-nums text-faint'>{progress?.percent ?? 0}%</span> : null}
+                      </li>
+                    )
+                  })}
+                </ol>
+
+                {downloading && progress?.percent !== null && progress?.percent !== undefined ? (
+                  <div className='mt-4 h-1 overflow-hidden rounded-full bg-surface-3'>
+                    <div
+                      className='h-full rounded-full bg-accent transition-[width] duration-300'
+                      style={{ width: `${Math.max(2, progress.percent)}%` }}
+                    />
+                  </div>
+                ) : null}
+
+                {installError ? (
+                  <Alert tone='danger' title='暂时无法完成准备' className='mt-4'>
+                    <p>{installError}</p>
+                    <div className='mt-2 flex gap-2'>
+                      <Button size='sm' variant='primary' onClick={() => void install()}>
+                        重试
+                      </Button>
+                      <Button size='sm' variant='ghost' onClick={() => setAdvanced(true)}>
+                        使用已安装的组件
+                      </Button>
+                    </div>
+                  </Alert>
+                ) : (
+                  <p className='mt-4 truncate text-[11px] text-faint'>{progress?.message ?? '准备中…'}</p>
+                )}
+              </div>
+            ) : hasCli ? (
+              <div className='p-6'>
+                <div className='flex items-start gap-3'>
+                  <span className='flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-surface-2 text-muted'>
+                    <Icons.link className='size-4' />
+                  </span>
+                  <div className='min-w-0 flex-1'>
+                    <div className='flex flex-wrap items-center gap-2'>
+                      <p className='text-[13px] font-medium text-text'>连接组件已就绪</p>
+                      <Badge tone='outline'>{demo ? '演示模式' : cli?.version ? `v${cli.version}` : '已检测'}</Badge>
+                      {cli?.probeState === 'pending' ? (
+                        <span className='inline-flex items-center gap-1 text-[11px] text-faint'>
+                          <Spinner className='size-3' /> 正在确认
+                        </span>
+                      ) : !cli?.writesEnabled ? (
+                        <Badge tone='warn'>仅支持查看</Badge>
+                      ) : null}
+                    </div>
+                    <p className='mt-1 text-[11.5px] leading-5 text-muted'>
+                      {demo
+                        ? '当前为开发演示环境，不会连接真实抖音。'
+                        : '已在本机准备完成，登录凭据不会离开设备。'}
+                    </p>
+                  </div>
+                </div>
+
+                {cli?.probeState !== 'pending' && !cli?.writesEnabled ? (
+                  <Alert tone='warn' className='mt-4' title='需要更新连接组件'>
+                    当前版本不支持发布或回复。更新后即可使用完整功能。
+                    <Button size='sm' variant='secondary' className='mt-2' onClick={() => void install()}>
+                      更新组件
+                    </Button>
+                  </Alert>
+                ) : null}
+
+                <Button variant='primary' size='lg' className='mt-6 w-full' onClick={connect}>
+                  {demo ? '进入演示账号' : '扫码连接抖音'}
+                  <Icons.arrowRight className='size-4' />
+                </Button>
+                <p className='mt-2.5 text-center text-[11px] text-faint'>用抖音 App 扫一扫，整个过程约 10 秒。</p>
+              </div>
+            ) : (
+              <div className='p-6'>
+                <div className='flex items-start gap-3'>
+                  <span className='flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-surface-2 text-muted'>
+                    <Icons.download className='size-4' />
+                  </span>
+                  <div className='min-w-0 flex-1'>
+                    <p className='text-[13px] font-medium text-text'>首次使用需要准备连接组件</p>
+                    <p className='mt-1 text-[11.5px] leading-5 text-muted'>
+                      从抖音官方发行源下载，约 20 MB。自动校验完整性，安装在应用目录，不影响系统环境。
+                    </p>
+                  </div>
+                </div>
+
+                {installError ? (
+                  <Alert tone='danger' className='mt-4' title='准备失败'>
+                    <p>{installError}</p>
+                    <div className='mt-2 flex gap-2'>
+                      <Button size='sm' variant='primary' onClick={() => void install()}>
+                        重试
+                      </Button>
+                      <Button size='sm' variant='ghost' onClick={() => setAdvanced(true)}>
+                        手动指定
+                      </Button>
+                    </div>
+                  </Alert>
+                ) : null}
+
+                <Button variant='primary' size='lg' className='mt-6 w-full' onClick={connect} isLoading={installing}>
+                  <Icons.download className='size-4' />
+                  下载并连接
+                </Button>
+                <div className='mt-2.5 flex items-center justify-center gap-3 text-[11px] text-faint'>
+                  <button type='button' className='hover:text-muted' onClick={() => setAdvanced(true)}>
+                    我已安装
+                  </button>
+                  <span aria-hidden>·</span>
+                  <button type='button' className='hover:text-muted' onClick={() => setAdvanced(true)}>
+                    诊断
+                  </button>
+                </div>
+              </div>
+            )}
+          </Card>
+
+          <div className='mt-4 overflow-hidden rounded-[12px] border border-line bg-surface/70'>
+            <button
+              type='button'
+              onClick={() => setAdvanced((value) => !value)}
+              className='flex w-full items-center gap-2 px-4 py-3 text-left text-[12px] text-muted hover:text-text'
+              aria-expanded={advanced}
+            >
+              <Icons.settings className='size-3.5' />
+              高级与诊断
+              <Icons.chevronDown className={cn('ml-auto size-3.5 transition-transform', advanced && 'rotate-180')} />
+            </button>
+            {advanced ? (
+              <div className='space-y-4 border-t border-line px-4 py-4'>
+                <div className='space-y-1.5 text-[11.5px]'>
+                  <InfoRow label='来源' value={cli?.source ? sourceLabel(cli.source) : '未检测'} />
+                  <InfoRow label='版本' value={cli?.version ?? '—'} />
+                  <InfoRow label='路径' value={cli?.path ?? '—'} mono />
+                  <InfoRow label='协议' value={cli?.schemaVersion ? `schema v${cli.schemaVersion}` : '—'} />
+                  <InfoRow label='最后检测' value={cli ? new Date(cli.checkedAt).toLocaleString() : '—'} />
+                </div>
+                <Field label='使用已有可执行文件' hint='高级用户'>
+                  <div className='flex gap-2'>
                     <Input
                       value={manualPath}
                       onChange={(event) => setManualPath(event.target.value)}
-                      placeholder={isWindows ? 'C:\\Users\\you\\douyin-open-cli.exe' : '/Users/you/.local/bin/douyin-open-cli'}
+                      placeholder='/absolute/path/to/douyin-open-cli'
                     />
-                  </Field>
-                  <Button variant='secondary' className='mt-[22px]' onClick={() => void reprobe()} isLoading={reprobing}>
-                    使用此路径
+                    <Button variant='secondary' onClick={() => void reprobe()} isLoading={reprobing}>
+                      使用
+                    </Button>
+                  </div>
+                </Field>
+                <div className='flex flex-wrap gap-2'>
+                  <Button size='sm' variant='ghost' onClick={() => void call(api.app.openLogs())}>
+                    <Icons.folder className='size-3.5' /> 打开日志
                   </Button>
+                  <Button size='sm' variant='ghost' onClick={() => void copyDiagnostics()}>
+                    <Icons.copy className='size-3.5' /> 复制诊断
+                  </Button>
+                  {hasCli ? (
+                    <Button size='sm' variant='ghost' onClick={() => void reprobe()} isLoading={reprobing}>
+                      <Icons.refresh className='size-3.5' /> 重新检测
+                    </Button>
+                  ) : null}
                 </div>
-              </div>
-            ) : (
-              <div className='grid gap-3 sm:grid-cols-3'>
-                <InfoTile label='版本' value={cli.version ?? '—'} />
-                <InfoTile label='协议' value={cli.schemaVersion ? `schema v${cli.schemaVersion}` : '未读取'} />
-                <InfoTile label='最后检测' value={formatDateTime(cli.checkedAt)} />
-              </div>
-            )}
-
-            {cli.found && (cli.missingCommands.length > 0 || cli.unadaptedCommands.length > 0) ? (
-              <div className='space-y-2'>
-                {cli.missingCommands.length > 0 ? (
-                  <Alert tone='warn' title='部分命令缺失'>
-                    {cli.missingCommands.join('、')}。对应入口会置灰，建议升级 CLI。
-                  </Alert>
+                {cli?.missingCommands.length ? (
+                  <p className='text-[11px] leading-5 text-warn'>缺少能力：{cli.missingCommands.join('、')}</p>
                 ) : null}
-                {cli.unadaptedCommands.length > 0 ? (
-                  <Alert tone='neutral' title='检测到未适配的新命令'>
-                    {cli.unadaptedCommands.join('、')}。工作台暂不提供入口，等待契约确认。
-                  </Alert>
-                ) : null}
+                {cli?.error ? <p className='break-all text-[11px] leading-5 text-danger'>{cli.error}</p> : null}
               </div>
             ) : null}
-
-            {cli.error ? <Alert tone='danger' title='探测异常'>{cli.error}</Alert> : null}
-            {cli.writeDisabledReason ? (
-              <Alert tone='warn'>
-                {cli.writeDisabledReason === 'outdated'
-                  ? `CLI 版本低于 1.0.1，发布、评论、分身等写操作已禁用。`
-                  : cli.writeDisabledReason === 'schema_unsupported'
-                    ? 'CLI 协议版本不兼容，已按只读降级。'
-                    : '命令树不完整，写操作已禁用。'}
-              </Alert>
-            ) : null}
           </div>
-        </Card>
 
-        <Card>
-          <CardHeader title='账号授权' description='扫码登录由 CLI 在本机完成，工作台不接触 token。' />
-          <div className='p-5'>
-            {loggedIn && workspaceAccount ? (
-              <div className='space-y-4'>
-                <div className='flex items-center gap-3'>
-                  <div className='flex size-10 items-center justify-center rounded-full bg-surface-3 text-[15px] font-semibold text-muted'>
-                    {(workspaceAccount.nickname ?? '抖').slice(0, 1)}
-                  </div>
-                  <div className='min-w-0'>
-                    <p className='truncate text-[14px] font-medium'>{workspaceAccount.nickname ?? workspaceAccount.label}</p>
-                    <p className='text-[11px] text-faint'>
-                      {workspaceAccount.openIdMasked ? `open_id ${workspaceAccount.openIdMasked}` : '已登录'}
-                    </p>
-                  </div>
-                  <Badge tone='success' className='ml-auto'>
-                    已授权
-                  </Badge>
-                </div>
-                <div className='space-y-1.5 rounded-[8px] border border-line bg-surface-2 px-3 py-2.5 text-[12px]'>
-                  <Row label='粉丝数' value={dashboard.data?.followerCount !== null && dashboard.data?.followerCount !== undefined ? String(dashboard.data.followerCount) : '—'} />
-                  <Row label='凭证状态' value={dashboard.data?.auth?.credentialStatus ?? '—'} />
-                  <Row label='缺失 scope' value={dashboard.data?.auth?.missingScopes?.length ? String(dashboard.data.auth.missingScopes.length) : '无'} />
-                </div>
-                {dashboard.data?.auth?.missingScopes?.length ? (
-                  <Alert tone='warn' title='部分能力未授权'>
-                    {dashboard.data.auth.missingScopes.map(scopeLabel).join('、')}。仅在对应操作处提示，不强制重登。
-                  </Alert>
-                ) : null}
-                <Button variant='secondary' onClick={() => navigate('/')} className='w-full'>
-                  查看总览
-                </Button>
-              </div>
-            ) : (
-              <div className='space-y-4'>
-                <EmptyState
-                  icon={Icons.shield}
-                  title='尚未登录'
-                  description='完成 CLI 检测后，用抖音 App 扫码授权。二维码只在当前窗口展示。'
-                  className='py-6'
-                />
-                <Button variant='primary' className='w-full' disabled={!cli.found} onClick={() => setLoginOpen(true)}>
-                  扫码登录
-                </Button>
-                {!cli.found ? <p className='text-center text-[11px] text-faint'>请先安装并检测到 CLI</p> : null}
-              </div>
-            )}
-          </div>
-        </Card>
+          <p className='mt-6 text-center text-[11px] leading-5 text-faint'>
+            登录凭据由抖音官方组件保存在本机，工作台不读取、不上传。
+          </p>
+        </div>
       </div>
 
-      <Card>
-        <CardHeader
-          title='诊断'
-          description='最近 20 条错误码与环境摘要。敏感字段在写入日志前已脱敏。'
-          action={
-            <Button
-              size='sm'
-              variant='ghost'
-              onClick={async () => {
-                if (!diagnostics.data) return
-                const text = JSON.stringify(diagnostics.data, null, 2)
-                await navigator.clipboard.writeText(text)
-                toast({ title: '环境摘要已复制', tone: 'success' })
-              }}
-            >
-              <Icons.copy className='size-3.5' /> 复制摘要
-            </Button>
-          }
-        />
-        <div className='grid gap-5 p-5 md:grid-cols-2'>
-          <div>
-            <p className='mb-2 text-[12px] font-medium text-muted'>环境</p>
-            <div className='space-y-1.5 rounded-[8px] border border-line bg-surface-2 px-3 py-2.5 text-[12px]'>
-              <Row label='应用版本' value={data.appVersion} />
-              <Row label='系统' value={`${data.platform} / ${data.arch}`} />
-              <Row label='数据库' value={`v${data.dbVersion}${data.dbReadOnly ? ' · 只读' : ''}`} />
-              <Row label='日志目录' value={diagnostics.data?.logsDir ?? '—'} />
-              <Row label='保留期' value={`${data.settings.rawRetentionDays} 天`} />
-            </div>
-            <Button
-              size='sm'
-              variant='ghost'
-              className='mt-2'
-              onClick={() => void call(api.app.openLogs())}
-            >
-              <Icons.folder className='size-3.5' /> 打开日志目录
-            </Button>
-          </div>
-          <div>
-            <p className='mb-2 text-[12px] font-medium text-muted'>最近错误</p>
-            {diagnostics.data?.recentErrors.length ? (
-              <div className='space-y-1.5'>
-                {diagnostics.data.recentErrors.slice(0, 6).map((error, index) => (
-                  <div key={`${error.ts}-${index}`} className='flex items-center justify-between rounded-[7px] border border-line px-2.5 py-1.5 text-[11.5px]'>
-                    <span className='font-mono text-danger'>{error.code}</span>
-                    <span className='truncate pl-3 text-faint'>{error.message}</span>
-                    <span className='shrink-0 pl-3 text-faint'>{formatDateTime(error.ts)}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className='rounded-[8px] border border-dashed border-line px-3 py-6 text-center text-[12px] text-faint'>
-                暂无错误记录
-              </p>
-            )}
-          </div>
-        </div>
-      </Card>
+      <LoginDialog />
     </div>
   )
 }
 
-function InfoTile({ label, value }: { label: string; value: string }) {
-  return (
-    <div className='rounded-[8px] border border-line bg-surface-2 px-3 py-2.5'>
-      <p className='text-[10.5px] text-faint'>{label}</p>
-      <p className='mt-0.5 truncate text-[12px] font-medium text-text'>{value}</p>
-    </div>
-  )
+function sourceLabel(source: NonNullable<CliSource>): string {
+  const map: Record<string, string> = {
+    settings: '手动指定',
+    managed: '应用内安装',
+    env: '环境变量',
+    path: '系统 PATH',
+    default: '系统默认位置',
+    demo: '演示'
+  }
+  return map[source] ?? source
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function InfoRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className='flex items-center justify-between gap-4'>
-      <span className='text-muted'>{label}</span>
-      <span className='max-w-[70%] truncate text-right text-text'>{value}</span>
+      <span className='shrink-0 text-faint'>{label}</span>
+      <span className={cn('max-w-[75%] truncate text-right text-text', mono && 'font-mono text-[10.5px]')} title={value}>
+        {value}
+      </span>
     </div>
   )
 }

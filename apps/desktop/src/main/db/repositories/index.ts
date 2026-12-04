@@ -1017,6 +1017,7 @@ function mapAccount(row: Row): Account {
     nickname: asString(row.nickname),
     avatarUrl: asString(row.avatar_url),
     authDir: asString(row.auth_dir),
+    authMode: authMode(asString(row.auth_dir)),
     loggedIn: status.logged_in === true,
     credentialStatus: null,
     missingScopes: safeJson<string[]>(row.missing_scopes_json, []),
@@ -1024,6 +1025,12 @@ function mapAccount(row: Row): Account {
     lastCheckedAt: asNumber(row.last_checked_at),
     createdAt: Number(row.created_at)
   }
+}
+
+function authMode(authDir: string | null): Account['authMode'] {
+  if (!authDir) return 'system'
+  const last = authDir.split(/[\\/]/).pop()
+  return last === 'shared' ? 'shared' : 'isolated'
 }
 
 function maskId(id: string): string {

@@ -18,9 +18,10 @@ import {
   Field,
   Input,
   PageHeader,
+  PageSkeleton,
   Select,
+  Segmented,
   Skeleton,
-  Tabs,
   useToast
 } from '@/components/ui'
 import { Icons } from '@/components/icons'
@@ -114,10 +115,22 @@ export function DiscoverPage() {
     }
   }
 
+  if (dashboard.isLoading) return <PageSkeleton />
+
+  if (dashboard.isError) {
+    return (
+      <Alert tone='danger' title='无法读取账号状态'>
+        <Button size='sm' variant='secondary' className='mt-2' onClick={() => void dashboard.refetch()}>
+          重试
+        </Button>
+      </Alert>
+    )
+  }
+
   if (!loggedIn) {
     return (
       <div>
-        <PageHeader title='选题与搜索' description='四类 V3 搜索、游标分页、结果沉淀与导出。' />
+        <PageHeader title='搜索' />
         <Card>
           <EmptyState
             icon={Icons.lock}
@@ -138,8 +151,7 @@ export function DiscoverPage() {
   return (
     <div className='space-y-5'>
       <PageHeader
-        title='选题与搜索'
-        description='首屏保存 search_id，翻页同时携带 search_id 与 cursor；结果按 item_id 去重并沉淀到本地。'
+        title='搜索'
         actions={
           <Button variant='secondary' disabled={!page || page.items.length === 0} onClick={() => setExportOpen(true)}>
             <Icons.download className='size-3.5' /> 导出结果
@@ -150,14 +162,17 @@ export function DiscoverPage() {
       <Card>
         <CardHeader
           title='搜索'
-          description='图文搜索固定 content_type=2；时长筛选仅综合搜索支持。'
+          description='综合、视频、图文与用户。'
           action={
-            <Tabs
+            <Segmented
               value={kind}
-              onValueChange={(value) => {
+              onChange={(value) => {
                 setKind(value as SearchKind)
                 if (value !== 'all') setDuration('')
               }}
+              ariaLabel='搜索类型'
+              size='sm'
+              className='w-64'
               items={Object.entries(KIND_LABEL).map(([value, label]) => ({ value, label }))}
             />
           }
@@ -262,7 +277,7 @@ export function DiscoverPage() {
           ) : (
             <div className='divide-y divide-line'>
               {page.items.map((item) => (
-                <div key={`${item.id}-${item.rank}`} className='flex gap-3 px-5 py-3.5'>
+                <div key={`${item.id}-${item.rank}`} className='wb-list-row flex gap-3 px-5 py-3.5'>
                   {item.itemType === 'user' ? (
                     <div className='flex size-16 shrink-0 items-center justify-center rounded-full bg-surface-3 text-[16px] font-medium text-muted'>
                       {item.title.slice(0, 1)}
@@ -338,15 +353,6 @@ export function DiscoverPage() {
             )}
           </Card>
 
-          <Card>
-            <CardHeader title='边界说明' />
-            <div className='space-y-2 p-4 text-[11.5px] leading-5 text-muted'>
-              <p>· 综合结果可能包含直播，不统一称为视频。</p>
-              <p>· 图文结果字段较少，缺失时间显示「—」。</p>
-              <p>· 图片搜索需要真实移动设备上下文，v1 默认隐藏。</p>
-              <p>· 导出仅限当前查询结果，不默认导出搜索历史。</p>
-            </div>
-          </Card>
         </div>
       </div>
 

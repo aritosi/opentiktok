@@ -13,6 +13,7 @@ import type {
   AuthStatus,
   AvatarState,
   Bootstrap,
+  CliInstallProgress,
   CliStatus,
   CommentPage,
   DashboardData,
@@ -47,6 +48,7 @@ export const requestSchemas = {
   [IPC.cliReprobe]: z.object({ path: z.string().min(1).optional() }).strict(),
   [IPC.cliUpdateCheck]: empty,
   [IPC.cliUpdate]: empty,
+  [IPC.cliInstall]: empty,
 
   [IPC.authStatus]: z.object({ accountId: z.string().optional() }).strict(),
   [IPC.authBegin]: z.object({ accountId: z.string().optional() }).strict(),
@@ -286,6 +288,7 @@ export interface LoginSession {
   qrImageDataUrl: string | null
   message: string | null
   expiresAt: UnixMs
+  retryAfterMs: number
   account: Account | null
 }
 
@@ -526,6 +529,9 @@ export interface WbApi {
     reprobe(input?: { path?: string }): Promise<IpcResult<CliStatus>>
     updateCheck(): Promise<IpcResult<{ current: string | null; latest: string | null; updateAvailable: boolean; note: string }>>
     update(): Promise<IpcResult<{ status: JobStatus; version: string | null; message: string }>>
+    install(): Promise<IpcResult<CliStatus>>
+    onInstallProgress(callback: (progress: CliInstallProgress) => void): () => void
+    onStatusChange(callback: (status: CliStatus) => void): () => void
   }
   auth: {
     status(input?: { accountId?: string }): Promise<IpcResult<AuthStatus>>

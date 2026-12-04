@@ -18,6 +18,8 @@ import {
   Field,
   Input,
   PageHeader,
+  Segmented,
+  Slider,
   Switch,
   useToast
 } from '@/components/ui'
@@ -174,8 +176,7 @@ export function PublishPage() {
   return (
     <div className='space-y-5'>
       <PageHeader
-        title='发布工作台'
-        description='素材 → 文案与范围 → 确认单 → 上传 → 投稿 → 只读核对。上传与投稿被拆成独立步骤，超时不会重新上传。'
+        title='发布'
         actions={
           jobId ? (
             <Button variant='secondary' onClick={reset}>
@@ -195,11 +196,11 @@ export function PublishPage() {
             </Button>
           }
         >
-          登录后才能提交投稿。登录态由官方 CLI 保存在本机。
+          登录后才能提交投稿，登录凭据只保存在本机。
         </Alert>
       ) : !cli?.writesEnabled ? (
         <Alert tone='warn' title='写操作当前不可用'>
-          CLI 版本低于 1.0.1、协议不兼容或命令树不完整时，投稿会保持禁用。
+          连接组件暂不可用或版本过低时，投稿会保持禁用。
         </Alert>
       ) : null}
 
@@ -213,7 +214,7 @@ export function PublishPage() {
                 打开任务中心
               </Button>
               {prepared ? (
-                <span className='text-[11px] text-faint'>确认单 {prepared.approval.payloadHash.slice(0, 12)}</span>
+                <span className='text-[11px] text-faint'>确认记录 {prepared.approval.payloadHash.slice(0, 12)}</span>
               ) : null}
             </div>
           </div>
@@ -224,8 +225,7 @@ export function PublishPage() {
         <div className='space-y-5'>
           <Card>
             <CardHeader
-              title='1 · 选择素材'
-              description='仅支持本地普通文件；选择后快照到工作区并计算 SHA-256。'
+              title='选择素材'
               action={
                 video ? (
                   <Button size='sm' variant='ghost' onClick={() => void pickVideo()} isLoading={picking === 'video'}>
@@ -273,39 +273,43 @@ export function PublishPage() {
           </Card>
 
           <Card>
-            <CardHeader title='2 · 封面与文案' description='话题与 @ 原样保留；文案上限 1000 字。' />
+            <CardHeader title='封面与文案' />
             <div className='space-y-5 p-5'>
               <div className='grid gap-4 sm:grid-cols-2'>
                 <Field label='封面来源'>
-                  <div className='grid grid-cols-3 gap-1 rounded-[8px] bg-surface-2 p-0.5'>
-                    {[
-                      ['frame', '默认首帧'],
-                      ['custom', '自定义图片'],
-                      ['timestamp', '指定秒数']
-                    ].map(([value, label]) => (
-                      <button
-                        key={value}
-                        type='button'
-                        onClick={() => setCoverMode(value as typeof coverMode)}
-                        className={cn(
-                          'h-7 rounded-[6px] text-[11.5px] transition-colors',
-                          coverMode === value ? 'bg-surface font-medium text-text shadow-card' : 'text-muted hover:text-text'
-                        )}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  <Segmented
+                    value={coverMode}
+                    onChange={setCoverMode}
+                    ariaLabel='封面来源'
+                    items={[
+                      { value: 'frame', label: '首帧' },
+                      { value: 'custom', label: '图片' },
+                      { value: 'timestamp', label: '指定帧' }
+                    ]}
+                  />
                 </Field>
                 {coverMode === 'timestamp' ? (
-                  <Field label='封面帧（秒）' hint={`视频 ${video?.durationMs ? (video.durationMs / 1000).toFixed(1) + 's' : '时长未知'}`}>
-                    <Input
-                      value={coverTsp}
-                      onChange={(event) => setCoverTsp(event.target.value.replace(/[^\d.]/g, ''))}
-                      placeholder='例如 1.5'
-                      inputMode='decimal'
-                    />
-                  </Field>
+                  video?.durationMs ? (
+                    <Field label='封面帧'>
+                      <Slider
+                        value={Number(coverTsp) || 0}
+                        min={0}
+                        max={Math.max(1, Math.round(video.durationMs / 1000))}
+                        step={0.5}
+                        onChange={(next) => setCoverTsp(String(next))}
+                        format={(next) => `第 ${next.toFixed(1)} 秒`}
+                      />
+                    </Field>
+                  ) : (
+                    <Field label='封面帧（秒）'>
+                      <Input
+                        value={coverTsp}
+                        onChange={(event) => setCoverTsp(event.target.value.replace(/[^\d.]/g, ''))}
+                        placeholder='例如 1.5'
+                        inputMode='decimal'
+                      />
+                    </Field>
+                  )
                 ) : null}
               </div>
 
@@ -344,21 +348,16 @@ export function PublishPage() {
 
               <div className='grid gap-4 sm:grid-cols-2'>
                 <Field label='可见范围'>
-                  <div className='grid grid-cols-3 gap-1 rounded-[8px] bg-surface-2 p-0.5'>
-                    {([0, 1, 2] as const).map((value) => (
-                      <button
-                        key={value}
-                        type='button'
-                        onClick={() => setPrivateStatus(value)}
-                        className={cn(
-                          'h-7 rounded-[6px] text-[11.5px] transition-colors',
-                          privateStatus === value ? 'bg-surface font-medium text-text shadow-card' : 'text-muted hover:text-text'
-                        )}
-                      >
-                        {t.visibility[value]}
-                      </button>
-                    ))}
-                  </div>
+                  <Segmented
+                    value={privateStatus}
+                    onChange={(next) => setPrivateStatus(next as 0 | 1 | 2)}
+                    ariaLabel='可见范围'
+                    items={[
+                      { value: 0, label: t.visibility[0] },
+                      { value: 1, label: t.visibility[1] },
+                      { value: 2, label: t.visibility[2] }
+                    ]}
+                  />
                 </Field>
                 <div className='flex items-end pb-1'>
                   <button
@@ -396,7 +395,7 @@ export function PublishPage() {
               {error ? <Alert tone='danger' title='无法继续'>{error}</Alert> : null}
 
               <div className='flex items-center justify-between border-t border-line pt-4'>
-                <p className='text-[11px] text-faint'>确认单 10 分钟内有效；修改任何字段都会使旧确认失效。</p>
+                <p className='text-[11px] text-faint'>预览 10 分钟内有效；修改内容后需要重新确认。</p>
                 <Button
                   variant='primary'
                   size='lg'
@@ -404,7 +403,7 @@ export function PublishPage() {
                   isLoading={busy}
                   disabled={!video || !canWrite || !text.trim() || textTooLong}
                 >
-                  生成确认单
+                  预览并确认
                 </Button>
               </div>
             </div>
@@ -413,7 +412,7 @@ export function PublishPage() {
 
         <div className='space-y-4'>
           <Card className='sticky top-4'>
-            <CardHeader title='预览' description='以最终提交内容为准。' />
+            <CardHeader title='预览' />
             <div className='p-4'>
               {video ? (
                 <div className='space-y-3'>
@@ -427,9 +426,7 @@ export function PublishPage() {
                       <span>{t.visibility[privateStatus]}</span>
                     </div>
                   </div>
-                  <div className='rounded-[8px] border border-line bg-surface-2 px-3 py-2 text-[11px] leading-5 text-muted'>
-                    媒体 ID 与作品 ID 分开记录；同一素材 24 小时内再次提交会显示历史提醒。
-                  </div>
+
                 </div>
               ) : (
                 <div className='flex flex-col items-center py-10 text-center text-faint'>
@@ -445,10 +442,10 @@ export function PublishPage() {
             <div className='space-y-2 p-4 text-[11.5px] text-muted'>
               {[
                 ['validate', '检查文件与文案'],
-                ['upload', '上传视频，持久化媒体 ID'],
+                ['upload', '上传视频'],
                 ['cover', '按需上传封面'],
                 ['submit', '人工确认后提交投稿'],
-                ['verify', '只读核对作品']
+                ['verify', '核对结果']
               ].map(([key, label], index) => (
                 <div key={key} className='flex items-center gap-2'>
                   <span className='flex size-4 items-center justify-center rounded-full bg-surface-2 text-[10px] text-faint'>

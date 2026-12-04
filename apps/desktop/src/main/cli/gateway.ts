@@ -87,16 +87,19 @@ export class CliGateway {
   private readonly controllers = new Map<string, AbortController>()
   private readonly logger: Logger
   private readonly getRate: () => number
+  private readonly configDir: (() => string | null) | undefined
   private readonly onInvocation: ((record: InvocationRecord) => void) | undefined
 
   constructor(deps: {
     logger: Logger
     getRate: () => number
     onInvocation?: (record: InvocationRecord) => void
+    configDir?: () => string | null
   }) {
     this.logger = deps.logger
     this.getRate = deps.getRate
     this.onInvocation = deps.onInvocation
+    this.configDir = deps.configDir
   }
 
   async run(spec: CommandSpec, options: RunOptions): Promise<CliRun> {
@@ -186,6 +189,8 @@ export class CliGateway {
     delete env.DOUYIN_OPEN_CLI_NO_UPDATE_CHECK
     if (options.authDir) env.DOUYIN_OPEN_CLI_AUTH_DIR = options.authDir
     else delete env.DOUYIN_OPEN_CLI_AUTH_DIR
+    const configDir = this.configDir?.()
+    if (configDir) env.DOUYIN_OPEN_CLI_CONFIG_DIR = configDir
 
     const child = spawn(options.bin, spec.args, {
       shell: false,

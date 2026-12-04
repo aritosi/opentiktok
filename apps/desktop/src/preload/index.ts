@@ -1,6 +1,6 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
-import { IPC, type Channel, type IpcResult } from '../shared/ipc'
+import { CLI_INSTALL_PROGRESS, CLI_STATUS_CHANGED, IPC, type Channel, type IpcResult } from '../shared/ipc'
 import type { WbApi } from '../shared/contracts'
 
 function invoke<T>(channel: Channel, payload?: unknown): Promise<IpcResult<T>> {
@@ -17,7 +17,18 @@ const wb: WbApi = {
     status: () => invoke(IPC.cliStatus),
     reprobe: (input) => invoke(IPC.cliReprobe, input),
     updateCheck: () => invoke(IPC.cliUpdateCheck),
-    update: () => invoke(IPC.cliUpdate)
+    update: () => invoke(IPC.cliUpdate),
+    install: () => invoke(IPC.cliInstall),
+    onInstallProgress: (callback) => {
+      const listener = (_event: IpcRendererEvent, progress: Parameters<typeof callback>[0]): void => callback(progress)
+      ipcRenderer.on(CLI_INSTALL_PROGRESS, listener)
+      return () => ipcRenderer.removeListener(CLI_INSTALL_PROGRESS, listener)
+    },
+    onStatusChange: (callback) => {
+      const listener = (_event: IpcRendererEvent, status: Parameters<typeof callback>[0]): void => callback(status)
+      ipcRenderer.on(CLI_STATUS_CHANGED, listener)
+      return () => ipcRenderer.removeListener(CLI_STATUS_CHANGED, listener)
+    }
   },
   auth: {
     status: (input) => invoke(IPC.authStatus, input),

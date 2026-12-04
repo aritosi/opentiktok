@@ -6,7 +6,8 @@ export function useBootstrap() {
   return useQuery({
     queryKey: qk.bootstrap,
     queryFn: () => call(api.app.bootstrap()),
-    staleTime: 10_000
+    staleTime: 10_000,
+    refetchInterval: (query) => (query.state.data?.cli.probeState === 'pending' ? 1200 : false)
   })
 }
 
@@ -15,6 +16,7 @@ export function useDashboard() {
     queryKey: qk.dashboard,
     queryFn: () => call(api.dashboard.get()),
     refetchInterval: 15_000,
-    staleTime: 5_000
+    staleTime: 2_000,
+    refetchOnMount: 'always'
   })
 }

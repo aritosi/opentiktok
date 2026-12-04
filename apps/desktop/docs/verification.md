@@ -1,6 +1,6 @@
 # 验证记录
 
-平台：macOS 27.2（arm64）。应用：Electron 45.6.1 / Node 24.23.0 / SQLite 3.54.1。日期：2026-12-04。
+平台：macOS 27.2（arm64）。应用：1.1.0 / Electron 45.6.1 / Node 24.23.0 / SQLite 3.54.1。日期：2026-12-04。
 
 ## 自动化结果
 
@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 类型检查 | `pnpm typecheck` | 通过，0 错误 |
 | Lint | `pnpm lint`（oxlint `--deny-warnings` + tsc） | 通过，0 警告 |
-| 单元 / 集成 | `pnpm test` | 5 个文件，31 个测试全部通过 |
-| Electron E2E | `pnpm test:e2e` | 4 个测试全部通过（约 50s） |
+| 单元 / 集成 | `pnpm test` | 6 个文件，34 个测试通过；1 个真实网络安装用例默认跳过 |
+| Electron E2E | `pnpm test:e2e` | 4 个测试全部通过；首用例使用 `FAKE_LOGIN_STATUS=success` + `FAKE_WRAP=1` |
 | 构建 | `pnpm build` | main / preload / renderer 全部产出 |
 | 打包 | `pnpm package` | `release/mac-arm64/抖音工作台.app`，未签名 |
 | 打包后启动 | Playwright `_electron.launch` 指向 `.app` 可执行文件 | 窗口启动、DB v1、登录成功；`isPackaged=true` |
@@ -38,11 +38,26 @@
    - 合法 ZIP 通过本地校验；上传后 `high-code-avatar get` 复核本次 Artifact URL。
    - 发布后第一次 `publish status` 为 `DEPLOYING`，第二次为 `DEPLOYED`；Version/ReleaseID 匹配，任务转 succeeded 且 `canSwitch=true`。
 
+## 1.1 真实 CLI 与登录修复验证
+
+- 本机安装官方 `douyin-open-cli 1.0.6`（darwin-arm64），SHA-256 与官方清单一致。
+- 应用内一键安装流程实测：下载 → 校验 → 解压 → 能力探测 → 登录二维码；最终 `source=managed`、`version=1.0.6`、`writesEnabled=true`、`probeState=ready`，二维码图像成功展示。
+- 真实 `auth login --begin` 使用应用内 auth 目录生成二维码；`--complete` 未扫码时保持 pending；QR 的 stderr 已从日志中剔除。
+- 登录成功状态兼容 `logged_in` / `success` / `authorized` / `completed`；E2E 用 fake CLI 的 `FAKE_LOGIN_STATUS=success` 覆盖该分支。
+- 真实响应包装兼容：`data.data`、`aweme_list`/`video_list`、`aweme_info`/`comment_info`/`user_info`；布尔 `0/1/"0"/"1"` 统一解析。
+- 修复“扫码后什么都不显示”的三个根因：
+  1. 真实 CLI 完成扫码可能返回 `status: success`，旧实现只认 `logged_in`；
+  2. 仪表盘在 CLI 发现完成前读取，`auth.status` 抛 `CLI_NOT_FOUND` 被吞成 `auth=null`；
+  3. 真实 OpenAPI 结果嵌套在 `data.data` / `aweme_list` / `aweme_info` 中，旧解析只读顶层。
+- 现在业务读取先 `ensureReady()`；E2E 使用嵌套响应 + `success` 状态验证作品能正常展示。
+
 ## 失败路径矩阵（PRD 附录 E.3）
 
 | # | 场景 | 状态 | 证据 |
 | --- | --- | --- | --- |
 | 1 | 上传成功、投稿超时 → 对账不重传 | 已自动验证 | E2E 2 |
+| 1b | 登录返回 `success` 而非 `logged_in` | 已自动验证 | E2E 1（`FAKE_LOGIN_STATUS=success`） |
+| 1c | 响应位于 `data.data.aweme_list` 且条目包在 `aweme_info` | 已自动验证 | E2E 1（`FAKE_WRAP=1`）+ mappers 单测 |
 | 2 | 评论 unknown → 未找到保持 unknown | 实现，未自动验证 | `CommentsService.findReply` + `runReconcile` |
 | 3 | 分身 `AGREEMENT_REQUIRED` 门槛 | 已自动验证 | E2E 3 |
 | 4 | 音色 `resource_path` 与本次 key 不同 | 实现，未自动验证 | `queryVoice` / `runReconcile` 严格相等 |
@@ -55,16 +70,19 @@
 
 ## 性能实测（非严谨基准）
 
-方法：打包后的 `.app`，Playwright 启动后等待侧栏「总览」可见；用主进程 `process.uptime()` 计算「Main 启动 → 首屏可交互」，排除 Playwright/协议开销与 Main 之前的 OS 进程创建。
+方法：打包后的 `.app` + 独立 `WB_USER_DATA` + fake CLI；以主进程 `process.uptime()` 为起点，页面「连接抖音」标题可见为终点，排除 Playwright 协议开销。
 
 | 指标 | 结果 |
 | --- | --- |
-| 冷启动（3 次） | 2863 ms / 1866 ms / 1567 ms；中位 1866 ms |
-| 空闲内存（窗口 + Browser + GPU + Utility） | 约 87 MB working set（启动 5 秒后采样） |
+| 首次打开（未签名包，macOS 校验） | 12.4 s |
+| 已缓存后冷启动 | 1940 ms / 2494 ms（n=2） |
+| 空闲工作集（主进程 + 渲染进程） | 约 102 MB |
 | 安装包（DMG） | 116 MiB |
-| 解包后 `.app` | 264 MiB |
+| 解包后 `.app` | 约 264 MiB |
 
-首次 2863 ms 包含构建后首次磁盘访问；第二次起低于 2.5 s 预算。内存低于 350 MB 预算。千行滚动帧率与 IPC P95 未测量。
+首次 12.4s 是 macOS 对未公证应用做 Gatekeeper 校验，App 内没有可优化的空窗；后续启动约 2s，低于 2.5s 预算。内存低于 350MB 预算。千行滚动帧率与 IPC P95 未测量。
+
+**启动优化**：v1.0 首次探测串行检查 PATH、`~/.local/bin`、应用目录与系统默认位置；v1.1 命中第一个可用 CLI 立即停止，外壳先渲染、探测在后台，登录状态持久化。E2E 单用例从约 50s 降到 25–30s。
 
 ## 安全与隐私
 
@@ -84,18 +102,26 @@
 
 | 文件 | 页面 |
 | --- | --- |
-| `00-setup.png` | 初始化 / CLI 与账号 |
-| `01-login.png` | 扫码登录对话框 |
-| `02-overview.png` | 总览 |
-| `03-contents.png` | 作品库 |
-| `04-comments.png` | 评论树与回复 |
-| `05-discover.png` | 选题搜索 |
-| `06-history.png` | 观看历史 |
-| `07-avatar.png` | AI 分身 |
-| `08-agent.png` | 自建 Agent |
-| `09-publish.png` | 发布工作台 |
-| `10-jobs.png` | 任务中心 |
-| `11-job-detail.png` | 任务时间线与确认单 |
+| `00-setup-install.png` | 首次连接：无 CLI 时的一键准备 |
+| `01-install-progress.png` | 真实下载/校验/探测进度 |
+| `02-qr.png` | 真实二维码与扫码说明 |
+| `10-connect.png` | 已准备好的连接入口 |
+| `11-connected.png` | 连接成功 |
+| `12-overview.png` | 总览 |
+| `13-command-palette.png` | ⌘K 命令面板 |
+| `14-contents.png` | 作品 |
+| `15-inspector.png` | 作品检查器 |
+| `16-comments.png` | 评论树 |
+| `17-discover.png` | 搜索 |
+| `18-history.png` | 历史 |
+| `19-avatar.png` | AI 分身 |
+| `20-agent.png` | Agent |
+| `21-publish.png` | 发布 |
+| `22-jobs.png` | 任务 |
+| `23-job-detail.png` | 任务详情 |
+| `24-settings.png` | 设置 |
+| `25-settings-advanced.png` | 技术信息 |
+| `26-overview-dark.png` | 深色模式 |
 | `12-settings.png` | 设置 |
 
 ## 未验证 / 需真实环境

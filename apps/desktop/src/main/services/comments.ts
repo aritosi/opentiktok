@@ -4,7 +4,7 @@ import type { CommentItem, CommentPage } from '../../shared/types'
 import type { Repos } from '../db/repositories'
 import type { CliGateway } from '../cli/gateway'
 import type { CliService } from '../cli/service'
-import { asRecord, listFrom, mapComment, pick } from '../cli/mappers'
+import { asBool, asRecord, listFrom, mapComment, pickDeep } from '../cli/mappers'
 import type { AuthService } from './auth'
 
 export class CommentsService {
@@ -18,6 +18,7 @@ export class CommentsService {
   ) {}
 
   async list(input: { videoId: string; pageToken?: string }): Promise<CommentPage> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const pageToken = input.pageToken ?? '0'
     const run = await this.deps.gateway.run(buildCommentList(input.videoId, 20, pageToken), {
@@ -33,6 +34,7 @@ export class CommentsService {
     commentId: string
     pageToken?: string
   }): Promise<CommentPage> {
+    await this.deps.cli.ensureReady()
     const account = this.deps.auth.ensureAccount()
     const pageToken = input.pageToken ?? '0'
     const run = await this.deps.gateway.run(
@@ -83,7 +85,7 @@ export class CommentsService {
   }
 
   private mapPage(data: unknown, videoId: string, parentId: string | null, accountId: string): CommentPage {
-    const rawItems = listFrom(data, ['comments', 'comment_list', 'item_list', 'replies'])
+    const rawItems = listFrom(data, ['comments', 'comment_list', 'item_list', 'replies', 'reply_list', 'reply_comment_list'])
     const items = rawItems.map((raw) => mapComment(raw, videoId, parentId))
     for (const raw of rawItems) {
       const record = asRecord(raw)
@@ -95,12 +97,12 @@ export class CommentsService {
         commentId: comment.commentId,
         parentId,
         text: comment.text,
-        user: pick(record, ['user', 'author']),
+        user: pickDeep(record, ['user', 'author']),
         raw
       })
     }
-    const tokenRaw = pick(data, ['page_token', 'next_page_token', 'cursor', 'next_cursor'])
-    const hasMore = Boolean(pick(data, ['has_more', 'hasMore']) ?? false)
+    const tokenRaw = pickDeep(data, ['page_token', 'next_page_token', 'cursor', 'next_cursor'])
+    const hasMore = asBool(pickDeep(data, ['has_more', 'hasMore']))
     const nextPageToken = tokenRaw !== undefined && tokenRaw !== null ? String(tokenRaw) : null
     if (hasMore && nextPageToken === null) {
       throw new AppError('INVALID_RESPONSE', '评论分页缺少下一页游标')

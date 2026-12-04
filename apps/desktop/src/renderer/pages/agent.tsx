@@ -129,7 +129,7 @@ export function AgentPage() {
   if (!loggedIn) {
     return (
       <div>
-        <PageHeader title='自建 Agent' description='模板、代码包、发布与部署状态。' />
+        <PageHeader title='Agent' description='模板、代码包、发布与部署状态。' />
         <Card>
           <EmptyState
             icon={Icons.lock}
@@ -151,8 +151,7 @@ export function AgentPage() {
   return (
     <div className='space-y-5'>
       <PageHeader
-        title='自建 Agent'
-        description='代码包只做本地结构与安全校验，应用不执行包内代码、不运行 npm install。'
+        title='Agent'
         actions={
           <Button variant='secondary' onClick={() => navigate('/avatar')}>
             <Icons.avatar className='size-3.5' /> 返回分身
@@ -166,7 +165,7 @@ export function AgentPage() {
         <Card>
           <CardHeader
             title='当前发布'
-            description='TemplateURL 与 ArtifactURL 会过期，发布必须使用本次上传返回的 URL。'
+            description='发布使用本次上传返回的链接'
             action={
               <Button size='sm' variant='ghost' onClick={() => void info.refetch()} isLoading={info.isFetching}>
                 <Icons.refresh className='size-3.5' /> 刷新
@@ -209,7 +208,7 @@ export function AgentPage() {
         <Card>
           <CardHeader
             title='上传代码包'
-            description='ZIP ≤ 20 MiB；拒绝 node_modules、路径穿越、符号链接与敏感文件。'
+            description='ZIP ≤ 20 MiB；本地校验后上传'
             action={
               zip ? (
                 <Button size='sm' variant='ghost' onClick={() => void pickZip()} isLoading={picking}>
@@ -286,7 +285,7 @@ export function AgentPage() {
       <Card>
         <CardHeader
           title='发布与部署'
-          description='每 15 秒查询一次，最长 10 分钟；必须匹配本次 Version / ReleaseID。'
+          description='每 15 秒检查一次，最长 10 分钟'
           action={
             <div className='flex gap-2'>
               <Button

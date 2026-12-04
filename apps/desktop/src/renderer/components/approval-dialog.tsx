@@ -66,7 +66,7 @@ export function ApprovalDialog({
     >
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center gap-2 text-[11px] text-faint'>
-          <Badge tone='outline'>确认单 {shortHash(approval.payloadHash, 8)}</Badge>
+          <Badge tone='outline'>确认记录 {shortHash(approval.payloadHash, 8)}</Badge>
           <span>剩余 {remaining} 秒</span>
           <span>·</span>
           <span>任何修改都会使确认失效</span>
@@ -125,7 +125,7 @@ export function ApprovalDialog({
           checked={checked}
           onChange={setChecked}
           label='我已核对以上内容，并确认对当前账号执行本次操作'
-          description='确认单 10 分钟内有效；执行后结果会写入任务与审计记录。'
+          description='请在 10 分钟内确认；执行后会记录任务与审计。'
         />
       </div>
     </Modal>
