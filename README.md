@@ -1,4 +1,4 @@
-# 抖音工作台
+# OpenTikTok · 抖音工作台
 
 抖音自媒体运营工作台。底座来自 [Kiranism/next-shadcn-dashboard-starter](https://github.com/Kiranism/next-shadcn-dashboard-starter)（MIT），已移除 Clerk / Sentry / 聊天演示 / 示例页。
 
